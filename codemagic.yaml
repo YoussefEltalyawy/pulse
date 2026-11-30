@@ -1,0 +1,56 @@
+workflows:
+  pulse-ios-unsigned:
+    name: Pulse iOS unsigned IPA
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Show toolchain
+        script: xcodebuild -version
+
+      - name: Generate the Xcode project
+        script: |
+          set -euo pipefail
+          brew install xcodegen
+          cd ios
+          xcodegen generate
+
+      - name: Build unsigned archive
+        script: |
+          set -euo pipefail
+          xcodebuild -project ios/Pulse.xcodeproj \
+            -scheme Pulse \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$CM_BUILD_DIR/build/Pulse.xcarchive" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            archive
+          test -d "$CM_BUILD_DIR/build/Pulse.xcarchive/Products/Applications/Pulse.app"
+
+      - name: Package unsigned IPA
+        script: |
+          set -euo pipefail
+          mkdir -p "$CM_BUILD_DIR/build/ipa/Payload"
+          cp -R "$CM_BUILD_DIR/build/Pulse.xcarchive/Products/Applications/Pulse.app" "$CM_BUILD_DIR/build/ipa/Payload/"
+          (cd "$CM_BUILD_DIR/build/ipa" && zip -qry "$CM_BUILD_DIR/Pulse-unsigned.ipa" Payload)
+          ls -lh "$CM_BUILD_DIR/Pulse-unsigned.ipa"
+
+      - name: Unit tests
+        script: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k in sorted(d, reverse=True) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')))")
+          echo "Simulator: $UDID"
+          xcodebuild test \
+            -project ios/Pulse.xcodeproj \
+            -scheme Pulse \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            CODE_SIGNING_ALLOWED=NO
+    artifacts:
+      - Pulse-unsigned.ipa
+      - build/**/*.log

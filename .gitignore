@@ -1,0 +1,15 @@
+# secrets and local-only files
+*.p12
+*.pem
+*.cer
+*.mobileprovision
+# generated
+ios/Pulse.xcodeproj/
+ios/Info.plist
+.claude/
+__pycache__/
+# leftovers of the removed website and server, and the old Capacitor project
+frontend/
+backend/
+ios-app/
+share/

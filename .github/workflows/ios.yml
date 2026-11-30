@@ -1,0 +1,60 @@
+name: Build iOS app
+
+# Builds the native iPhone app on a cloud Mac. It makes an UNSIGNED .ipa: no certificates or secrets are needed here.
+# Sign it on your own phone with your usual tool, or import it into LiveContainer.
+# Run it from the Actions tab: "Build iOS app" -> "Run workflow".
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: xcodebuild -version
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build (unsigned archive)
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project Pulse.xcodeproj -scheme Pulse -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            archive
+          test -d "$RUNNER_TEMP/App.xcarchive/Products/Applications/Pulse.app"
+
+      - name: Package the IPA
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP/App.xcarchive/Products/Applications/Pulse.app" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/Pulse-unsigned.ipa" Payload)
+          ls -lh Pulse-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pulse-unsigned.ipa
+          path: Pulse-unsigned.ipa
+          retention-days: 14
+
+      # The unit tests run last, so the IPA above is available even if a test fails.
+      - name: Unit tests
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k in sorted(d, reverse=True) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')))")
+          echo "Simulator: $UDID"
+          xcodebuild test -project Pulse.xcodeproj -scheme Pulse \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tail -80
