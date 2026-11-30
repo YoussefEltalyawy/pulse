@@ -31,7 +31,17 @@ Free Codemagic personal accounts currently include a limited monthly macOS minut
 
 ## Optional GitHub Actions build
 
-`.github/workflows/ios.yml` builds the same unsigned IPA. GitHub-hosted macOS runners are free for public repositories; private repositories may consume paid/included Actions minutes. Codemagic is the recommended free private-repo path.
+`.github/workflows/ios.yml` builds the same unsigned IPA without any certificates or secrets:
+
+1. Open the repository's **Actions** tab.
+2. Choose **Build iOS app** → **Run workflow** → **Run workflow**.
+3. When it finishes, download the **`Pulse-unsigned.ipa`** artifact and install it with SideStore.
+
+GitHub-hosted macOS runners are free for public repositories. Private repositories draw from the account's included compute allowance; a normal build should be a small part of that allowance. Codemagic remains the recommended repeatable private-repo path because its personal free tier includes separate macOS build minutes.
+
+## Importing Spotify playlists
+
+Open **Library → ⋯ → Import Spotify playlist** and paste a public Spotify playlist link. Pulse reads the public song list, matches the songs on YouTube Music, then lets you review or replace matches before playing, queueing, downloading, or saving them as a Pulse playlist. Private Spotify playlists and very long public playlists may not be fully exposed by Spotify without signing in.
 
 ## Project layout
 
