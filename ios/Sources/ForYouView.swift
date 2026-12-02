@@ -82,7 +82,7 @@ struct TasteSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Theme.bg)
+            .pulseBackground()
             .navigationTitle("Your music")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("Done") { dismiss() } } }
@@ -129,7 +129,7 @@ struct CountryPicker: View {
         }
         .foregroundStyle(Color.primary)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .pulseBackground()
         .searchable(text: $query, prompt: "Search countries")
         .navigationTitle("Location")
         .navigationBarTitleDisplayMode(.inline)
@@ -155,7 +155,7 @@ struct ReportSheet: View {
                     .padding(20)
                     .textSelection(.enabled)
             }
-            .background(Theme.bg)
+            .pulseBackground()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

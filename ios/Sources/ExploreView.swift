@@ -7,10 +7,11 @@ struct CollCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            RemoteSquare(url: c.url)
+            RemoteSquare(url: c.url, px: Int(size * 3))
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: c.kind == "artist" ? size / 2 : 12, style: .continuous))
-            Text(c.title).font(.subheadline.weight(.semibold)).lineLimit(1).frame(width: size, alignment: c.kind == "artist" ? .center : .leading)
+            .clipShape(RoundedRectangle(cornerRadius: c.kind == "artist" ? size / 2 : 10, style: .continuous))
+            .shadow(color: .black.opacity(0.16), radius: 8, y: 4)
+            Text(c.title).font(.subheadline.weight(.medium)).lineLimit(1).frame(width: size, alignment: c.kind == "artist" ? .center : .leading)
             if let s = c.subtitle, !s.isEmpty, c.kind != "artist" {
                 Text(s).font(.caption).foregroundStyle(Theme.muted).lineLimit(1).frame(width: size, alignment: .leading)
             }
@@ -25,15 +26,16 @@ struct Shelf: View {
     var body: some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text(title).font(.title3.bold()).padding(.horizontal, 20)
+                Text(title).font(.title2.bold()).padding(.horizontal, 20)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(items) { c in
-                            NavigationLink(value: c) { CollCard(c: c) }.buttonStyle(.plain)
+                            NavigationLink(value: c) { CollCard(c: c, size: 150) }.buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 20)
                 }
+                .scrollClipDisabled()
             }
         }
     }
@@ -69,10 +71,10 @@ struct ExploreView: View {
             Group {
                 if showingResults { resultsList } else { browse }
             }
-            .background(Theme.bg)
-            .navigationTitle("Explore")
+            .pulseBackground()
+            .navigationTitle("Search")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { SettingsButton() } }
-            .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, artists, albums")
+            .searchable(text: $query, isPresented: $searching, prompt: "Songs, artists, albums")
             .searchSuggestions {
                 ForEach(query.isEmpty ? recent : suggestions, id: \.self) { s in
                     Button { query = s; submit(s) } label: { Label(s, systemImage: query.isEmpty ? "clock" : "magnifyingglass") }
@@ -138,22 +140,35 @@ struct ExploreView: View {
         searchBusy = true
         songs = []
         artists = []
+        runSearch(text)
+    }
+
+    /// Songs and artists are fetched at the same time, and songs show as soon as they arrive.
+    private func runSearch(_ text: String) {
         Task {
+            async let people = try? engine.get("/api/artists/search?q=\(EngineHost.enc(text))", as: [Coll].self)
             let found = try? await engine.search(text)
-            let people = try? await engine.get("/api/artists/search?q=\(EngineHost.enc(text))", as: [Coll].self)
             guard searched == text else { return }
             songs = found ?? []
-            artists = Array((people ?? []).prefix(8))
             searchBusy = false
+            ImageCache.shared.prefetch(songs.prefix(16).compactMap { $0.thumbnail.map { resized($0, 150) } }, maxPixels: 150)
+            let a = await people
+            guard searched == text else { return }
+            withAnimation(.easeOut(duration: 0.2)) { artists = Array((a ?? []).prefix(8)) }
         }
     }
 
     private func loadSuggestions() async {
         let q = query.trimmingCharacters(in: .whitespaces)
         if q.isEmpty { suggestions = []; return }
-        try? await Task.sleep(nanoseconds: 250_000_000)             // wait for a pause in typing
+        try? await Task.sleep(nanoseconds: 200_000_000)             // wait for a pause in typing
         if Task.isCancelled { return }
-        if let s: [String] = try? await engine.get("/api/suggest?q=\(EngineHost.enc(q))") { suggestions = Array(s.prefix(8)) }
+        if let s: [String] = try? await engine.get("/api/suggest?q=\(EngineHost.enc(q))"), !Task.isCancelled { suggestions = Array(s.prefix(8)) }
+        try? await Task.sleep(nanoseconds: 450_000_000)             // still paused: show results while typing
+        if Task.isCancelled || q.count < 2 || q == searched { return }
+        searched = q
+        if songs.isEmpty { searchBusy = true }
+        runSearch(q)
     }
 
     // MARK: - browsing
@@ -240,7 +255,7 @@ struct ExploreView: View {
             ForEach(Array(top.prefix(5).enumerated()), id: \.element.id) { n, t in
                 HStack(spacing: 12) {
                     Text("\(n + 1)").font(.headline.weight(.heavy).monospacedDigit()).frame(width: 22)
-                    Cover(track: t, radius: 8).frame(width: 46, height: 46)
+                    Cover(track: t, radius: 8, px: 150).frame(width: 46, height: 46)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                         Text(t.artist).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
@@ -285,7 +300,7 @@ struct ReleaseCard: View {
         ZStack(alignment: .bottomTrailing) {
         NavigationLink(value: c) {
             HStack(spacing: 14) {
-                RemoteSquare(url: c.url).frame(width: 118, height: 118)
+                RemoteSquare(url: c.url, px: 360).frame(width: 118, height: 118)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
                 VStack(alignment: .leading, spacing: 3) {
@@ -348,7 +363,7 @@ struct MoodScreen: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 140)
         }
-        .background(Theme.bg)
+        .pulseBackground()
         .navigationTitle(mood.title)
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -372,57 +387,51 @@ struct CollectionScreen: View {
     var body: some View {
         let list = tracks
         List {
-            VStack(spacing: 14) {
-                RemoteSquare(url: sizedURL(page?.thumbnail ?? coll.thumbnail, 600))
-                .frame(width: 200, height: 200)
-                .clipShape(RoundedRectangle(cornerRadius: coll.kind == "artist" ? 100 : 14, style: .continuous))
-                .shadow(color: Color.black.opacity(0.4), radius: 18, y: 10)
-                Text(page?.title ?? coll.title).font(.title2.bold()).multilineTextAlignment(.center)
-                if let s = page?.subtitle ?? coll.subtitle, !s.isEmpty { Text(s).font(.subheadline).foregroundStyle(Theme.muted) }
-                if let m = page?.meta, !m.isEmpty { Text(m).font(.caption).foregroundStyle(Theme.muted) }
+            VStack(spacing: 12) {
+                RemoteSquare(url: sizedURL(page?.thumbnail ?? coll.thumbnail, 800), px: 800)
+                .frame(width: 250, height: 250)
+                .clipShape(RoundedRectangle(cornerRadius: coll.kind == "artist" ? 125 : 14, style: .continuous))
+                .shadow(color: Color.black.opacity(0.35), radius: 24, y: 14)
+                .padding(.top, 6)
+                VStack(spacing: 3) {
+                    Text(page?.title ?? coll.title).font(.title2.bold()).multilineTextAlignment(.center)
+                    if let s = page?.subtitle ?? coll.subtitle, !s.isEmpty {
+                        Text(s).font(.title3).foregroundStyle(Theme.accent).multilineTextAlignment(.center).lineLimit(2)
+                    }
+                    if let m = page?.meta, !m.isEmpty { Text(m).font(.caption).foregroundStyle(Theme.muted) }
+                }
+                .padding(.horizontal, 20)
                 if !list.isEmpty {
-                    HStack(spacing: 12) {
-                        Button { tap(); player.play(list[0], in: list) } label: {
-                            Label("Play", systemImage: "play.fill").font(.subheadline.weight(.bold)).padding(.horizontal, 22).padding(.vertical, 11)
-                                .background(Theme.accent, in: Capsule()).foregroundStyle(Color.black)
+                    PlayShuffleBar(
+                        play: { player.play(list[0], in: list) },
+                        shuffle: { let s = list.shuffled(); player.play(s[0], in: s) }
+                    )
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
+                }
+                HStack(spacing: 14) {
+                    if coll.kind != "liked" {
+                        let saved = player.lib.isSaved(coll)
+                        GlassIconButton(symbol: saved ? "checkmark" : "plus", size: 42,
+                                        label: saved ? "Remove from library" : (coll.kind == "artist" ? "Follow" : "Save to library")) {
+                            let on = player.lib.toggleSaved(coll)
+                            player.notify(on ? (coll.kind == "artist" ? "Following" : "Saved to library") : (coll.kind == "artist" ? "Unfollowed" : "Removed from library"))
                         }
-                        Button { tap(); let s = list.shuffled(); player.play(s[0], in: s) } label: {
-                            Label("Shuffle", systemImage: "shuffle").font(.subheadline.weight(.bold)).padding(.horizontal, 22).padding(.vertical, 11)
-                                .background(Theme.surface, in: Capsule())
-                        }
+                    }
+                    if let rid = page?.radioVideoId, let first = list.first(where: { $0.id == rid }) ?? list.first {
+                        GlassIconButton(symbol: "dot.radiowaves.left.and.right", size: 42, label: "Start radio") { player.startRadio(first) }
+                    }
+                    if !list.isEmpty {
+                        GlassIconButton(symbol: "arrow.down", size: 42, label: "Download all") { player.saveOffline(list) }
                         Menu {
                             Button { player.addToQueue(list) } label: { Label("Add all to queue", systemImage: "text.append") }
                             Button { player.saveOffline(list) } label: { Label("Download all", systemImage: "arrow.down.circle") }
                         } label: {
-                            Image(systemName: "ellipsis").font(.subheadline.weight(.bold)).padding(.horizontal, 14).padding(.vertical, 11)
-                                .background(Theme.surface, in: Capsule())
+                            Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.primary)
+                                .frame(width: 42, height: 42).contentShape(Circle())
                         }
+                        .glassCircle()
                     }
-                    .buttonStyle(.plain)
-                }
-                if coll.kind != "liked" {
-                    HStack(spacing: 12) {
-                        Button {
-                            tap()
-                            let on = player.lib.toggleSaved(coll)
-                            player.notify(on ? (coll.kind == "artist" ? "Following" : "Saved to library") : (coll.kind == "artist" ? "Unfollowed" : "Removed from library"))
-                        } label: {
-                            Label(player.lib.isSaved(coll) ? (coll.kind == "artist" ? "Following" : "In library") : (coll.kind == "artist" ? "Follow" : "Save to library"),
-                                  systemImage: player.lib.isSaved(coll) ? "checkmark" : "plus")
-                                .font(.subheadline.weight(.semibold)).padding(.horizontal, 18).padding(.vertical, 9)
-                                .background(Theme.surface, in: Capsule())
-                                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1)))
-                        }
-                        if let rid = page?.radioVideoId, let first = list.first(where: { $0.id == rid }) ?? list.first {
-                            Button { tap(); player.startRadio(first) } label: {
-                                Label("Start radio", systemImage: "dot.radiowaves.left.and.right")
-                                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 18).padding(.vertical, 9)
-                                    .background(Theme.surface, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1)))
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
                 }
                 if let e = error { Text(e).font(.caption).foregroundStyle(Color.red) }
                 if page == nil && error == nil { ProgressView() }
@@ -449,7 +458,16 @@ struct CollectionScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .background(alignment: .top) {
+            RemoteSquare(url: sizedURL(page?.thumbnail ?? coll.thumbnail, 300), px: 300)
+                .frame(height: 460)
+                .blur(radius: 70)
+                .opacity(0.55)
+                .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+        .pulseBackground()
         .navigationBarTitleDisplayMode(.inline)
         .miniPlayerClearance()
         .task { await load() }

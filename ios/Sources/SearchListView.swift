@@ -43,7 +43,7 @@ struct SearchListView: View {
                 default: review
                 }
             }
-            .background(Theme.bg)
+            .pulseBackground()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("Close") { dismiss() } } }
@@ -142,7 +142,7 @@ struct SearchListView: View {
         } else {
             let t = r.hits[r.pick]
             HStack(spacing: 12) {
-                Cover(track: t, radius: 8).frame(width: 48, height: 48)
+                Cover(track: t, radius: 8, px: 150).frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.title).font(.body.weight(.semibold)).lineLimit(1)
                     Text("\(t.artist) · for “\(r.query)”").font(.caption).foregroundStyle(Theme.muted).lineLimit(1)

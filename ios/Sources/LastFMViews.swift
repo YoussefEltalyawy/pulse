@@ -273,7 +273,7 @@ struct LastFMListScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .pulseBackground()
         .navigationBarTitleDisplayMode(.inline)
         .miniPlayerClearance()
         .task { await load() }
@@ -322,7 +322,7 @@ struct LastFMAlbumScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .pulseBackground()
         .navigationBarTitleDisplayMode(.inline)
         .miniPlayerClearance()
         .task { await load() }
@@ -395,7 +395,7 @@ struct LastFMArtistScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .pulseBackground()
         .navigationBarTitleDisplayMode(.inline)
         .miniPlayerClearance()
         .task { await load() }

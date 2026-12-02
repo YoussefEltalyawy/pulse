@@ -84,6 +84,18 @@ final class PlayerModel {
     private var quality: String { UserDefaults.standard.string(forKey: "quality") ?? "high" }
     private var downloadQuality: String { UserDefaults.standard.string(forKey: "dlQuality") ?? "high" }
     private var startMode: String { UserDefaults.standard.string(forKey: "playbackMode") ?? "auto" }
+    private var autoDownload: Bool { UserDefaults.standard.bool(forKey: "autoDl") }
+
+    /// "Download songs I play": keeps a copy of the song that is playing. A file already fetched for playback is
+    /// copied; a streamed song is downloaded quietly in the background.
+    private func autoSave(_ t: Track, file: URL? = nil) {
+        guard autoDownload, !downloads.has(t.id), t.id.count >= 11 else { return }
+        if let f = file {
+            let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
+            if (try? FileManager.default.copyItem(at: f, to: copy)) != nil, (try? downloads.adopt(copy, track: t)) != nil { return }
+        }
+        saveOffline(t, quiet: true)
+    }
     private var sleepAtEnd = false
     private var segments: [[Double]] = []               // SponsorBlock: parts to skip, [start, end]
     private var sponsorBlockOn: Bool { UserDefaults.standard.bool(forKey: "sponsorBlock") }
@@ -416,7 +428,7 @@ final class PlayerModel {
                     if Task.isCancelled || player.currentItem !== item { return }
                     if item.status == .failed { break }
                 }
-                if item.status != .failed { return }
+                if item.status != .failed { autoSave(t); return }
                 if mode == "stream" { throw NSError(domain: "play", code: 1, userInfo: [NSLocalizedDescriptionKey: "The stream stopped, and the start mode is Stream (it never downloads)"]) }
                 if mode == "auto" { fallbackStreak += 1 }
                 status = "Stream stopped. Downloading instead…"
@@ -432,6 +444,7 @@ final class PlayerModel {
             player.replaceCurrentItem(with: item)
             player.play()
             status = "Playing from a downloaded file"
+            autoSave(t, file: file)
         } catch is CancellationError {
         } catch {
             status = "Couldn't play: " + String(error.localizedDescription.prefix(180))

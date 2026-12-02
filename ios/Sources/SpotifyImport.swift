@@ -14,22 +14,26 @@ enum SpotifyImporter {
         NSError(domain: "spotify-import", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
     }
 
-    static func playlistID(_ input: String) -> String? {
+    /// The kind ("playlist", "album" or "track") and id in a Spotify link or URI.
+    static func link(_ input: String) -> (kind: String, id: String)? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        for pattern in [#"spotify:playlist:([A-Za-z0-9]{10,40})"#, #"playlist/([A-Za-z0-9]{10,40})"#] {
+        for pattern in [#"spotify:(playlist|album|track):([A-Za-z0-9]{10,40})"#, #"(playlist|album|track)/([A-Za-z0-9]{10,40})"#] {
             if let r = try? NSRegularExpression(pattern: pattern),
                let m = r.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
-               let range = Range(m.range(at: 1), in: trimmed) {
-                return String(trimmed[range])
+               let k = Range(m.range(at: 1), in: trimmed), let i = Range(m.range(at: 2), in: trimmed) {
+                return (String(trimmed[k]), String(trimmed[i]))
             }
         }
         return nil
     }
 
+    static func playlistID(_ input: String) -> String? { link(input)?.id }
+
     static func fetchPlaylist(_ input: String) async throws -> SpotifyPlaylistImport {
-        guard let id = playlistID(input), let url = URL(string: "https://open.spotify.com/embed/playlist/\(id)") else {
-            throw failure("Paste a public Spotify playlist link, for example https://open.spotify.com/playlist/…")
+        guard let l = link(input), let url = URL(string: "https://open.spotify.com/embed/\(l.kind)/\(l.id)") else {
+            throw failure("Paste a public Spotify playlist, album or song link, for example https://open.spotify.com/playlist/…")
         }
+        let id = l.id
         var request = URLRequest(url: url)
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148", forHTTPHeaderField: "User-Agent")
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -57,13 +61,14 @@ enum SpotifyImporter {
               let entity = data["entity"] as? [String: Any] else {
             throw failure("Couldn't read the Spotify playlist data.")
         }
-        let rows = (entity["trackList"] as? [[String: Any]]) ?? []
+        let rows = (entity["trackList"] as? [[String: Any]]) ?? [entity]       // a single song's page has no list
         let lines = rows.compactMap { row -> String? in
-            guard let title = row["title"] as? String, !title.isEmpty else { return nil }
-            let artist = (row["subtitle"] as? String) ?? ""
+            guard let title = (row["title"] as? String) ?? (row["name"] as? String), !title.isEmpty else { return nil }
+            let named = ((row["artists"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }.joined(separator: ", ")
+            let artist = (row["subtitle"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? named
             return [title, artist].filter { !$0.isEmpty }.joined(separator: " - ")
         }
-        guard !lines.isEmpty else { throw failure("No public songs were found in this playlist.") }
+        guard !lines.isEmpty else { throw failure("No public songs were found at this link.") }
         let title = (entity["title"] as? String) ?? (entity["name"] as? String) ?? "Spotify playlist"
         return SpotifyPlaylistImport(id: fallbackID, name: title, lines: lines, trackCount: lines.count)
     }
@@ -95,7 +100,7 @@ struct SpotifyImportView: View {
                             .foregroundStyle(Theme.accent)
                         Text("Import from Spotify")
                             .font(.title.bold())
-                        Text("Paste a public playlist link. Pulse reads the song names from Spotify's public embed page, finds matching songs on YouTube Music, then lets you review them before saving.")
+                        Text("Paste a public playlist, album or song link. Pulse reads the song names from Spotify's public embed page, finds matching songs on YouTube Music, then lets you review them before saving.")
                             .font(.subheadline)
                             .foregroundStyle(Theme.muted)
                     }
@@ -114,7 +119,7 @@ struct SpotifyImportView: View {
                     Button { Task { await load() } } label: {
                         HStack {
                             if loading { ProgressView().tint(Color.black) }
-                            Text(loading ? "Reading playlist…" : "Import playlist").font(.headline)
+                            Text(loading ? "Reading from Spotify…" : "Import").font(.headline)
                         }
                         .frame(maxWidth: .infinity).padding(.vertical, 13)
                         .background(Theme.accent, in: Capsule()).foregroundStyle(Color.black)
@@ -128,7 +133,7 @@ struct SpotifyImportView: View {
                     Spacer()
                 }
                 .padding(22)
-                .background(Theme.bg)
+                .pulseBackground()
                 .navigationTitle("Spotify import")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("Close") { dismiss() } } }

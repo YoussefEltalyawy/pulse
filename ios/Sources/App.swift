@@ -20,6 +20,7 @@ struct PulseApp: App {
                 .background(EngineView().frame(width: 1, height: 1).opacity(0.01).allowsHitTesting(false))
                 .preferredColorScheme(theme == 0 ? .dark : theme == 1 ? .light : nil)
                 .tint(accentHex == "art" ? (player.artAccent ?? Theme.pulse) : Color(hex: accentHex))
+                .accentColor(accentHex == "art" ? (player.artAccent ?? Theme.pulse) : Color(hex: accentHex))
         }
     }
 }
@@ -33,27 +34,8 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var player = player
-        TabView(selection: $router.tab) {
-            HomeView()
-                .tabItem { Label("Home", systemImage: "house.fill") }.tag(0)
-            MixView()
-                .tabItem { Label("Mix", systemImage: "dot.radiowaves.left.and.right") }.tag(1)
-            ExploreView()
-                .tabItem { Label("Explore", systemImage: "safari") }.tag(2)
-            LibraryView()
-                .tabItem { Label("Library", systemImage: "books.vertical.fill") }.tag(3)
-            AnalyticsView()
-                .tabItem { Label("Analytics", systemImage: "chart.bar.fill") }.tag(4)
-        }
+        tabs
         .environment(router)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if player.hasTrack {                            // nothing has played yet: no mini player
-                MiniPlayer(open: { showNow = true })
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 52)                   // sits just above the tab bar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
         .animation(.easeOut(duration: 0.25), value: player.hasTrack)
         .overlay(alignment: .top) { Toast() }
         .alert("New playlist", isPresented: $player.naming) {
@@ -75,16 +57,56 @@ struct RootView: View {
             NowPlayingView()
                 .environment(player)
                 .environment(player.time)
+                .presentationDragIndicator(.hidden)
+                .presentationCornerRadius(38)
         }
     }
 
-    private func placeholder(_ title: String, _ icon: String) -> some View {
-        ZStack {
-            Theme.bg.ignoresSafeArea()
-            VStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 40)).foregroundStyle(Theme.accent)
-                Text(title).font(.title2.bold())
-                Text("Not part of this test").foregroundStyle(Theme.muted)
+    /// iOS 26: the Liquid Glass tab bar, with the mini player docked above it and Search as its own round tab.
+    @ViewBuilder
+    private var tabs: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) { glassTabs } else { classicTabs }
+        #else
+        classicTabs
+        #endif
+    }
+
+    #if compiler(>=6.2)
+    @available(iOS 26.0, *)
+    private var glassTabs: some View {
+        TabView(selection: $router.tab) {
+            Tab("Home", systemImage: "house.fill", value: 0) { HomeView() }
+            Tab("Mix", systemImage: "dot.radiowaves.left.and.right", value: 1) { MixView() }
+            Tab("Library", systemImage: "square.stack.fill", value: 3) { LibraryView() }
+            Tab("Stats", systemImage: "chart.bar.fill", value: 4) { AnalyticsView() }
+            Tab("Search", systemImage: "magnifyingglass", value: TabRouter.search, role: .search) { ExploreView() }
+        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory { AccessoryPlayer(open: { showNow = true }) }
+    }
+    #endif
+
+    /// Before iOS 26: the standard tab bar with a floating glass mini player above it.
+    private var classicTabs: some View {
+        TabView(selection: $router.tab) {
+            HomeView()
+                .tabItem { Label("Home", systemImage: "house.fill") }.tag(0)
+            MixView()
+                .tabItem { Label("Mix", systemImage: "dot.radiowaves.left.and.right") }.tag(1)
+            LibraryView()
+                .tabItem { Label("Library", systemImage: "square.stack.fill") }.tag(3)
+            AnalyticsView()
+                .tabItem { Label("Stats", systemImage: "chart.bar.fill") }.tag(4)
+            ExploreView()
+                .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(TabRouter.search)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if player.hasTrack {                            // nothing has played yet: no mini player
+                MiniPlayer(open: { showNow = true })
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 54)                   // sits just above the tab bar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
     }
@@ -97,7 +119,7 @@ struct Toast: View {
             Text(m)
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(.ultraThinMaterial, in: Capsule())
+                .glassCapsule()
                 .padding(.top, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }

@@ -19,7 +19,7 @@ struct SongsScreen: View {
         List { SongList(tracks: page.tracks) }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(Theme.bg)
+            .pulseBackground()
             .miniPlayerClearance()
             .navigationTitle(page.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -242,7 +242,7 @@ struct QuickPicksGrid: View {
 
     private func row(_ t: Track) -> some View {
         HStack(spacing: 12) {
-            Cover(track: t, radius: 8).frame(width: 48, height: 48)
+            Cover(track: t, radius: 8, px: 150).frame(width: 48, height: 48)
                 .overlay { if player.current == t && player.isPlaying { Image(systemName: "waveform").foregroundStyle(.white) } }
             VStack(alignment: .leading, spacing: 2) {
                 Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -299,4 +299,5 @@ func nameColor(_ s: String, brightness: Double = 0.75) -> Color {
 final class TabRouter {
     var tab = 0
     var focusSearch = false
+    static let search = 2
 }

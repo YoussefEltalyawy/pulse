@@ -21,6 +21,28 @@ struct LibraryView: View {
         let lib = player.lib
         NavigationStack {
             List {
+                Button { tap(); showSpotify = true } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "square.and.arrow.down.on.square.fill")
+                            .font(.title3).foregroundStyle(Color.black)
+                            .frame(width: 44, height: 44)
+                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Import from Spotify").font(.body.weight(.semibold))
+                            Text("Bring over a playlist, album or song").font(.subheadline).foregroundStyle(Theme.muted)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted)
+                    }
+                    .padding(12)
+                    .frostedCard(radius: 18)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
+
                 NavigationLink(value: LibSource.likes) {
                     entry("heart.fill", "Liked songs", songsLabel(lib.likes.count))
                 }
@@ -80,7 +102,7 @@ struct LibraryView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(Theme.bg)
+            .pulseBackground()
             .miniPlayerClearance()
             .navigationTitle("Library")
             .toolbar {
@@ -89,7 +111,7 @@ struct LibraryView: View {
                     Menu {
                         Button { picking = true } label: { Label("Import backup", systemImage: "square.and.arrow.down") }
                         Button { exportBackup() } label: { Label("Back up to a file", systemImage: "square.and.arrow.up") }
-                        Button { showSpotify = true } label: { Label("Import Spotify playlist", systemImage: "music.note.list") }
+                        Button { showSpotify = true } label: { Label("Import from Spotify", systemImage: "music.note.list") }
                         Button { showList = true } label: { Label("Search a list", systemImage: "list.bullet.rectangle") }
                     } label: { Image(systemName: "ellipsis.circle") }
                 }
@@ -131,7 +153,8 @@ struct LibraryView: View {
                 .font(.title3)
                 .foregroundStyle(Theme.accent)
                 .frame(width: 44, height: 44)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.accent.opacity(0.2), lineWidth: 0.6))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body.weight(.semibold)).lineLimit(1)
                 Text(subtitle).font(.subheadline).foregroundStyle(Theme.muted)
@@ -176,7 +199,7 @@ struct TrackListScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .pulseBackground()
         .miniPlayerClearance()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
