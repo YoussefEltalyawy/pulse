@@ -1,0 +1,11 @@
+name: Diag
+on: push
+jobs:
+  d:
+    strategy:
+      matrix:
+        os: [macos-15-intel, macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - run: ls /Applications | grep -i xcode; xcodebuild -version; sw_vers
