@@ -26,17 +26,15 @@ final class ImageCache: @unchecked Sendable {
     /// From memory, or downloaded and decoded off the main thread. `maxPixels` is the longest side to decode to.
     func load(_ url: URL, maxPixels: CGFloat = 600) async -> UIImage? {
         if let hit = image(url) { return hit }
-        lock.lock()
-        if let running = inFlight[url] { lock.unlock(); return await running.value }
+        if let running = lock.withLock({ inFlight[url] }) { return await running.value }
         let session = self.session
         let job = Task.detached(priority: .userInitiated) { () -> UIImage? in
             guard let (data, _) = try? await session.data(from: url) else { return nil }
             return Self.decode(data, maxPixels: maxPixels)
         }
-        inFlight[url] = job
-        lock.unlock()
+        lock.withLock { inFlight[url] = job }
         let img = await job.value
-        lock.lock(); inFlight[url] = nil; lock.unlock()
+        lock.withLock { inFlight[url] = nil }
         if let img { cache.setObject(img, forKey: url as NSURL, cost: Int(img.size.width * img.size.height * img.scale * img.scale * 4)) }
         return img
     }
