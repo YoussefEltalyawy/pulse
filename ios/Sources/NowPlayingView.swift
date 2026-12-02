@@ -56,8 +56,8 @@ struct NowPlayingView: View {
 
     private func titleText(_ t: Track, compact: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(t.title).font(compact ? .headline : .title3.bold()).lineLimit(1)
-            Text(t.artist).font(compact ? .subheadline : .title3).foregroundStyle(Color.white.opacity(0.65)).lineLimit(1)
+            Text(t.title).font(compact ? .ar(t.title, .headline, .semibold) : .ar(t.title, .title3, .bold)).lineLimit(1)
+            Text(t.artist).font(.ar(t.artist, compact ? .subheadline : .title3)).foregroundStyle(Color.white.opacity(0.65)).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -122,14 +122,20 @@ struct NowPlayingView: View {
             .accessibilityLabel("Previous")
             Spacer()
             Button { tap(.medium); player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 32, weight: .bold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .foregroundStyle(Color.black)
-                    .frame(width: 76, height: 76)
-                    .contentShape(Circle())
+                ZStack {
+                    if player.showsLoading {
+                        ProgressView().controlSize(.large).tint(Color.white)
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 46, weight: .bold))
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                }
+                .foregroundStyle(Color.white)
+                .frame(width: 76, height: 76)
+                .contentShape(Circle())
             }
-            .glassCircle(tint: Theme.accent)
+            .buttonStyle(.plain)
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             Spacer()
             Button { tap(); player.next() } label: {
@@ -178,7 +184,7 @@ struct NowPlayingBackdrop: View {
     var body: some View {
         ZStack {
             Color.black
-            track.art.opacity(0.7)
+            Color(white: 0.08)
             Cover(track: track, radius: 0, px: 300)
                 .scaleEffect(1.8)
                 .blur(radius: 60)
@@ -247,14 +253,16 @@ struct LyricsView: View {
 
     private func synced(_ lines: [LyricLine], source: String?) -> some View {
         let active = activeIndex(lines)
+        let rtl = lines.contains { $0.text.isArabic }
         return ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: rtl ? .trailing : .leading, spacing: 16) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
                         Text(line.text.isEmpty ? "♪" : line.text)
-                            .font(.title2.bold())
+                            .font(.ar(line.text, .title2, .bold))
+                            .multilineTextAlignment(rtl ? .trailing : .leading)
                             .foregroundStyle(i == active ? Color.primary : Color.primary.opacity(0.32))
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
                             .contentShape(Rectangle())
                             .onTapGesture { if let s = line.start { tap(); player.seekTo(seconds: s) } }
                             .id(i)
@@ -269,9 +277,12 @@ struct LyricsView: View {
     }
 
     private func plain(_ l: Lyrics) -> some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(l.lyrics ?? "").font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
+        let text = l.lyrics ?? ""
+        let rtl = text.isArabic
+        return ScrollView(showsIndicators: false) {
+            VStack(alignment: rtl ? .trailing : .leading, spacing: 10) {
+                Text(text).font(.ar(text, .title3, .semibold)).multilineTextAlignment(rtl ? .trailing : .leading)
+                    .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
                 if let s = l.source { Text(s).font(.caption).foregroundStyle(Theme.muted) }
             }
             .padding(.horizontal, 28)

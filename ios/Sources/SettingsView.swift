@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage("dlQuality") private var dlQuality = "high"
     @AppStorage("smartDl") private var smartDl = false
     @AppStorage("autoDl") private var autoDl = false
+    @AppStorage("userName") private var userName = ""
     @AppStorage("playbackMode") private var playbackMode = "auto"
     @AppStorage("global") private var global = true
     @AppStorage("country") private var country = "auto"
@@ -65,6 +66,16 @@ struct SettingsView: View {
         @Bindable var player = player
         NavigationStack {
             Form {
+                Section {
+                    TextField("Your name", text: $userName)
+                        .textContentType(.givenName)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("Profile")
+                } footer: {
+                    Text("Home greets you by name.")
+                }
+
                 Section {
                     Toggle("Keep playing similar songs", isOn: $player.autoplay)
                     Toggle("Dynamic queue", isOn: $dynamicQueue)

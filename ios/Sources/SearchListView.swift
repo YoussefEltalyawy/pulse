@@ -144,7 +144,7 @@ struct SearchListView: View {
             HStack(spacing: 12) {
                 Cover(track: t, radius: 8, px: 150).frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(t.title).font(.body.weight(.semibold)).lineLimit(1)
+                    Text(t.title).font(.ar(t.title, .body, .semibold)).lineLimit(1)
                     Text("\(t.artist) · for “\(r.query)”").font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
                 }
                 Spacer()

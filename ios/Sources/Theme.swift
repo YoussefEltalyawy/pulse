@@ -28,6 +28,7 @@ enum Theme {
     static let bg = adaptive(dark: UIColor(red: 12 / 255, green: 12 / 255, blue: 15 / 255, alpha: 1),
                              light: UIColor(red: 244 / 255, green: 241 / 255, blue: 236 / 255, alpha: 1))
     /// Cards and tiles: see-through so the backdrop glows through them, like frosted glass.
+    static let placeholder = Color.primary.opacity(0.07)
     static let surface = adaptive(dark: UIColor(white: 1, alpha: 0.075), light: UIColor(white: 0, alpha: 0.045))
     static let muted = adaptive(dark: UIColor(white: 1, alpha: 0.6), light: UIColor(white: 0, alpha: 0.55))
     /// The tint set at the top of the app, so a change in Settings shows straight away.

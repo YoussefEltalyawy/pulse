@@ -11,8 +11,8 @@ struct MiniPlayer: View {
         HStack(spacing: 12) {
             Cover(track: t, radius: 8, px: 150).frame(width: 42, height: 42)
             VStack(alignment: .leading, spacing: 1) {
-                Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(t.artist).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                Text(t.title).font(.ar(t.title, .subheadline, .semibold)).lineLimit(1)
+                Text(t.artist).font(.ar(t.artist, .caption)).foregroundStyle(Theme.muted).lineLimit(1)
             }
             Spacer(minLength: 6)
             MiniControls()
@@ -46,8 +46,8 @@ struct AccessoryPlayer: View {
             if player.hasTrack {
                 Cover(track: t, radius: 6, px: 120).frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text(t.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(t.title).font(.ar(t.title, .subheadline, .semibold)).lineLimit(1)
+                    Text(t.artist).font(.ar(t.artist, .caption)).foregroundStyle(.secondary).lineLimit(1)
                 }
             } else {
                 RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.surface).frame(width: 32, height: 32)
@@ -76,9 +76,11 @@ struct MiniControls: View {
     var body: some View {
         HStack(spacing: 0) {
             Button { tap(); player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title3)
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 40, height: 40).contentShape(Rectangle())
+                Group {
+                    if player.showsLoading { ProgressView() }
+                    else { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title3).contentTransition(.symbolEffect(.replace)) }
+                }
+                .frame(width: 40, height: 40).contentShape(Rectangle())
             }
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             Button { tap(); player.next() } label: {

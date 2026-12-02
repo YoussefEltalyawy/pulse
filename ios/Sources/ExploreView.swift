@@ -11,7 +11,7 @@ struct CollCard: View {
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: c.kind == "artist" ? size / 2 : 10, style: .continuous))
             .shadow(color: .black.opacity(0.16), radius: 8, y: 4)
-            Text(c.title).font(.subheadline.weight(.medium)).lineLimit(1).frame(width: size, alignment: c.kind == "artist" ? .center : .leading)
+            Text(c.title).font(.ar(c.title, .subheadline, .medium)).lineLimit(1).frame(width: size, alignment: c.kind == "artist" ? .center : .leading)
             if let s = c.subtitle, !s.isEmpty, c.kind != "artist" {
                 Text(s).font(.caption).foregroundStyle(Theme.muted).lineLimit(1).frame(width: size, alignment: .leading)
             }
@@ -30,7 +30,7 @@ struct Shelf: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(items) { c in
-                            NavigationLink(value: c) { CollCard(c: c, size: 150) }.buttonStyle(.plain)
+                            PushLink(value: c) { CollCard(c: c, size: 150) }
                         }
                     }
                     .padding(.horizontal, 20)
@@ -58,6 +58,8 @@ struct ExploreView: View {
     @State private var songs: [Track] = []
     @State private var artists: [Coll] = []
     @State private var searchBusy = false
+    @State private var submitted = false
+    @State private var path = NavigationPath()
     @State private var top: [Track] = []
     @State private var topLocal = false
     @State private var release = 0
@@ -67,23 +69,22 @@ struct ExploreView: View {
     private var showingResults: Bool { !searched.isEmpty }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
-                if showingResults { resultsList } else { browse }
+                if !query.trimmingCharacters(in: .whitespaces).isEmpty || showingResults { resultsList }
+                else if searching { recentList }
+                else { browse }
             }
+            .animation(.easeOut(duration: 0.18), value: searching)
             .pulseBackground()
             .navigationTitle("Search")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { SettingsButton() } }
             .searchable(text: $query, isPresented: $searching, prompt: "Songs, artists, albums")
-            .searchSuggestions {
-                ForEach(query.isEmpty ? recent : suggestions, id: \.self) { s in
-                    Button { query = s; submit(s) } label: { Label(s, systemImage: query.isEmpty ? "clock" : "magnifyingglass") }
-                }
-            }
             .onSubmit(of: .search) { submit(query) }
             .task(id: query) { await loadSuggestions() }
             .onChange(of: query) { _, q in                                 // clearing the search box goes back to browsing
-                if q.trimmingCharacters(in: .whitespaces).isEmpty { searched = ""; songs = []; artists = [] }
+                if q.trimmingCharacters(in: .whitespaces).isEmpty { searched = ""; songs = []; artists = []; suggestions = [] }
+                if q != searched { submitted = false }
             }
             .task(id: router.focusSearch) {                                // Home's search button
                 if router.focusSearch { searching = true; router.focusSearch = false }
@@ -97,15 +98,20 @@ struct ExploreView: View {
             .task(id: musicSource) { await load() }
             .task(id: topLocal) { await loadTop() }
         }
+        .environment(\.navPath, $path)
     }
 
     // MARK: - search
 
     private var resultsList: some View {
-        List {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return List {
+            if !submitted {
+                ForEach(suggestions.prefix(searched.isEmpty ? 8 : 3), id: \.self) { s in suggestionRow(s, icon: "magnifyingglass") }
+            }
             if searchBusy {
                 RowsPlaceholder(count: 6).homeRow()
-            } else if songs.isEmpty && artists.isEmpty {
+            } else if songs.isEmpty && artists.isEmpty && !searched.isEmpty && searched == q {
                 Text("No results for “\(searched)”. Try another spelling or fewer words.").font(.subheadline).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 20).homeRow()
             }
@@ -114,7 +120,7 @@ struct ExploreView: View {
                     SectionHeader(title: "Artists")
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(alignment: .top, spacing: 14) {
-                            ForEach(artists) { c in NavigationLink(value: c) { CollCard(c: c, size: 96) }.buttonStyle(.plain) }
+                            ForEach(artists) { c in PushLink(value: c) { CollCard(c: c, size: 96) } }
                         }
                         .padding(.horizontal, 20)
                     }
@@ -129,6 +135,7 @@ struct ExploreView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.immediately)
         .miniPlayerClearance()
     }
 
@@ -137,6 +144,7 @@ struct ExploreView: View {
         guard !text.isEmpty else { return }
         recentStore = ([text] + recent.filter { $0 != text }).prefix(8).joined(separator: "|")
         searched = text
+        submitted = true
         searchBusy = true
         songs = []
         artists = []
@@ -171,6 +179,46 @@ struct ExploreView: View {
         runSearch(q)
     }
 
+    /// Recent searches, shown when the search field is focused and empty.
+    private var recentList: some View {
+        List {
+            if recent.isEmpty {
+                Text("Search for songs, artists and albums.").font(.subheadline).foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 20).homeRow(top: 16)
+            } else {
+                HStack {
+                    Text("Recent searches").font(.title3.bold())
+                    Spacer()
+                    Button("Clear") { tap(); recentStore = "" }
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).buttonStyle(.plain)
+                }
+                .padding(.horizontal, 20)
+                .homeRow(top: 10, bottom: 4)
+                ForEach(recent, id: \.self) { s in suggestionRow(s, icon: "clock") }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.immediately)
+        .miniPlayerClearance()
+    }
+
+    private func suggestionRow(_ s: String, icon: String) -> some View {
+        Button { tap(); query = s; submit(s) } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.muted).frame(width: 22)
+                Text(s).font(.ar(s, .body)).foregroundStyle(Color.primary).lineLimit(1)
+                Spacer(minLength: 8)
+                Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .homeRow(top: 0, bottom: 0)
+    }
+
     // MARK: - browsing
 
     private var browse: some View {
@@ -197,7 +245,7 @@ struct ExploreView: View {
                             Text(sec.section).font(.title2.bold()).padding(.horizontal, 20)
                             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                                 ForEach(sec.items, id: \.self) { m in
-                                    NavigationLink(value: m) { BrowseTile(title: m.title) }.buttonStyle(.plain)
+                                    PushLink(value: m) { BrowseTile(title: m.title) }
                                 }
                             }
                             .padding(.horizontal, 20)
@@ -257,8 +305,8 @@ struct ExploreView: View {
                     Text("\(n + 1)").font(.headline.weight(.heavy).monospacedDigit()).frame(width: 22)
                     Cover(track: t, radius: 8, px: 150).frame(width: 46, height: 46)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(t.artist).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                        Text(t.title).font(.ar(t.title, .subheadline, .semibold)).lineLimit(1)
+                        Text(t.artist).font(.ar(t.artist, .caption)).foregroundStyle(Theme.muted).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                     if player.current == t && player.isPlaying { Image(systemName: "waveform").foregroundStyle(Theme.accent) }
@@ -305,7 +353,7 @@ struct ReleaseCard: View {
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("NEW RELEASE").font(.caption2.weight(.heavy)).tracking(1.2).opacity(0.85)
-                    Text(c.title).font(.title3.weight(.heavy)).lineLimit(2)
+                    Text(c.title).font(.ar(c.title, .title3, .heavy)).lineLimit(2)
                     if let s = c.subtitle, !s.isEmpty { Text(s).font(.footnote).opacity(0.85).lineLimit(1) }
                     Spacer(minLength: 0)
                 }
@@ -357,7 +405,7 @@ struct MoodScreen: View {
             if !loaded { ProgressView().padding(.top, 60) }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 18) {
                 ForEach(items) { c in
-                    NavigationLink(value: c) { CollCard(c: c, size: 150) }.buttonStyle(.plain)
+                    PushLink(value: c) { CollCard(c: c, size: 150) }
                 }
             }
             .padding(.horizontal, 20)
@@ -446,7 +494,7 @@ struct CollectionScreen: View {
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 14) {
-                            ForEach(albums) { a in NavigationLink(value: a) { CollCard(c: a, size: 130) }.buttonStyle(.plain) }
+                            ForEach(albums) { a in PushLink(value: a) { CollCard(c: a, size: 130) } }
                         }
                     }
                     .listRowBackground(Color.clear)

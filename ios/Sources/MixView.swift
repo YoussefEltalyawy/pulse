@@ -368,7 +368,7 @@ struct StationBuilder: View {
                                 ForEach(chosen) { c in
                                     Button { tap(); chosen.removeAll { $0.id == c.id } } label: {
                                         HStack(spacing: 6) {
-                                            Text(c.title).font(.subheadline.weight(.semibold))
+                                            Text(c.title).font(.ar(c.title, .subheadline, .semibold))
                                             Image(systemName: "xmark").font(.caption2.weight(.bold))
                                         }
                                         .padding(.horizontal, 12).padding(.vertical, 7)

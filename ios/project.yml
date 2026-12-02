@@ -11,6 +11,9 @@ targets:
       - Sources
       - path: Engine
         type: folder
+      - path: Fonts
+        type: folder
+        optional: true
     info:
       path: Info.plist
       properties:

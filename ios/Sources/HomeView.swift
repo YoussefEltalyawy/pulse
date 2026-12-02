@@ -15,10 +15,10 @@ struct TrackRow: View {
                     }
                 }
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title).font(.body).foregroundStyle(playing ? Theme.accent : Color.primary).lineLimit(1)
+                Text(track.title).font(.ar(track.title, .body)).foregroundStyle(playing ? Theme.accent : Color.primary).lineLimit(1)
                 HStack(spacing: 4) {
                     if track.video == true { Image(systemName: "play.rectangle.fill").font(.caption2) }
-                    Text(track.artist).lineLimit(1)
+                    Text(track.artist).font(.ar(track.artist, .subheadline)).lineLimit(1)
                 }
                 .font(.subheadline).foregroundStyle(Theme.muted)
             }
@@ -62,15 +62,38 @@ struct TrackMenuItems: View {
     }
 }
 
+/// Saved, waiting to download, or a ring filling up while it downloads.
+struct DownloadBadge: View {
+    @Environment(PlayerModel.self) private var player
+    let id: String
+    var body: some View {
+        if let p = player.dlProgress[id] {
+            if p < 0 {
+                Image(systemName: "clock").font(.caption).foregroundStyle(Theme.muted).accessibilityLabel("Waiting to download")
+            } else {
+                ZStack {
+                    Circle().stroke(Color.primary.opacity(0.15), lineWidth: 2)
+                    Circle().trim(from: 0, to: max(0.04, p))
+                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 14, height: 14)
+                .animation(.linear(duration: 0.25), value: p)
+                .accessibilityLabel("Downloading \(Int(p * 100))%")
+            }
+        } else if player.downloads.has(id) {
+            Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(Theme.accent).accessibilityLabel("Downloaded")
+        }
+    }
+}
+
 /// The ⋯ at the end of a song row, plus a small mark when the song is saved offline.
 struct TrackMenuButton: View {
     @Environment(PlayerModel.self) private var player
     let track: Track
     var body: some View {
         HStack(spacing: 2) {
-            if player.downloads.has(track.id) {
-                Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(Theme.muted)
-            }
+            DownloadBadge(id: track.id)
             Menu { TrackMenuItems(track: track) } label: {
                 Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.7))
                     .frame(width: 36, height: 40).contentShape(Rectangle())
@@ -136,8 +159,8 @@ struct TrackShelf: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 Cover(track: t, radius: 10, px: 450).frame(width: 150, height: 150)
                                     .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
-                                Text(t.title).font(.subheadline.weight(.medium)).lineLimit(1).frame(width: 150, alignment: .leading)
-                                Text(t.artist).font(.caption).foregroundStyle(Theme.muted).lineLimit(1).frame(width: 150, alignment: .leading)
+                                Text(t.title).font(.ar(t.title, .subheadline, .medium)).lineLimit(1).frame(width: 150, alignment: .leading)
+                                Text(t.artist).font(.ar(t.artist, .caption)).foregroundStyle(Theme.muted).lineLimit(1).frame(width: 150, alignment: .leading)
                             }
                             .contentShape(Rectangle())
                             .onTapGesture { tap(); player.play(t, in: tracks) }
@@ -203,13 +226,20 @@ struct HomeView: View {
 
     private func on(_ id: String) -> Bool { !hidden.split(separator: ",").contains(Substring(id)) }
 
+    @AppStorage("userName") private var userName = ""
+    @State private var now = Date()
+    @State private var path = NavigationPath()
+    @Environment(\.scenePhase) private var scenePhase
+
     private var greeting: String {
-        let h = Calendar.current.component(.hour, from: Date())
-        return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
+        let h = Calendar.current.component(.hour, from: now)
+        let g = h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
+        let n = userName.trimmingCharacters(in: .whitespaces)
+        return n.isEmpty ? g : "\(g), \(n)"
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if on("moods") { moodChips.homeRow(top: 4, bottom: 6) }
 
@@ -254,9 +284,11 @@ struct HomeView: View {
                 await loadAll()
             }
             .refreshable { mixesLoaded = false; await loadAll() }
-            .onAppear { recents = RecentPages.all() }
+            .onAppear { recents = RecentPages.all(); now = Date() }
+            .onChange(of: scenePhase) { _, p in if p == .active { now = Date() } }
             .miniPlayerClearance()
         }
+        .environment(\.navPath, $path)
     }
 
     // MARK: - sections
@@ -357,14 +389,14 @@ struct HomeView: View {
     private var jumpGrid: some View {
         let pages = Array(recents.prefix(4))
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-            NavigationLink(value: LibSource.likes) {
+            PushLink(value: LibSource.likes) {
                 JumpTile(title: "Liked songs") { SymbolArt(symbol: "heart.fill", colors: [Theme.accent, .purple]) }
             }
-            NavigationLink(value: LibSource.downloads) {
+            PushLink(value: LibSource.downloads) {
                 JumpTile(title: "Downloads") { SymbolArt(symbol: "arrow.down.circle.fill", colors: [.teal, .blue]) }
             }
             ForEach(pages) { c in
-                NavigationLink(value: c) {
+                PushLink(value: c) {
                     JumpTile(title: c.title) { RemoteSquare(url: c.url, px: 180) }
                 }
                 .contextMenu {
@@ -373,7 +405,7 @@ struct HomeView: View {
                 }
             }
             if pages.count < 4 {
-                NavigationLink(value: LibSource.history) {
+                PushLink(value: LibSource.history) {
                     JumpTile(title: "History") { SymbolArt(symbol: "clock.fill", colors: [.indigo, .black]) }
                 }
             }

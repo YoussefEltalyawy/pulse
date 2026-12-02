@@ -44,7 +44,7 @@ struct RemoteSquare: View {
         Color.clear
             .overlay {
                 ZStack {
-                    LinearGradient(colors: [Theme.surface, Theme.surface.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Theme.placeholder
                     if let u = url {
                         CachedImage(url: resized(u, px), maxPixels: CGFloat(px))
                     }
@@ -54,7 +54,7 @@ struct RemoteSquare: View {
     }
 }
 
-/// Cover art: the real image when there is one, over a gradient so there is never a blank square.
+/// Cover art: the saved copy for downloaded songs, otherwise the online image, over a quiet neutral square.
 struct Cover: View {
     let track: Track
     var radius: CGFloat = 8
@@ -64,9 +64,13 @@ struct Cover: View {
         Color.clear
             .overlay {
                 ZStack {
-                    track.art
-                    if let u = track.thumbnail {
+                    Theme.placeholder
+                    if let local = Downloads.current?.artURL(for: track.id) {
+                        CachedImage(url: local, maxPixels: CGFloat(px))
+                    } else if let u = track.thumbnail {
                         CachedImage(url: resized(u, px), maxPixels: CGFloat(px))
+                    } else {
+                        Image(systemName: "music.note").font(.title3).foregroundStyle(Theme.muted)
                     }
                 }
             }

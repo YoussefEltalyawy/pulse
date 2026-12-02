@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreText
 
 // The Liquid Glass look, in one place. On iOS 26 these use the system glass; on older systems they fall back to
 // blurred materials so the app still looks the same family.
@@ -9,9 +10,9 @@ struct AmbientBackground: View {
     var body: some View {
         ZStack {
             Theme.bg
-            RadialGradient(colors: [Theme.accent.opacity(scheme == .dark ? 0.20 : 0.14), .clear],
+            RadialGradient(colors: [Theme.accent.opacity(scheme == .dark ? 0.10 : 0.07), .clear],
                            center: UnitPoint(x: 0.1, y: -0.05), startRadius: 0, endRadius: 520)
-            RadialGradient(colors: [Theme.accent.opacity(scheme == .dark ? 0.08 : 0.06), .clear],
+            RadialGradient(colors: [Theme.accent.opacity(scheme == .dark ? 0.04 : 0.03), .clear],
                            center: UnitPoint(x: 1, y: 1), startRadius: 0, endRadius: 600)
         }
         .ignoresSafeArea()
@@ -139,5 +140,83 @@ struct PlayShuffleBar: View {
             .buttonStyle(.plain)
             .glassCapsule(interactive: true)
         }
+    }
+}
+
+// MARK: - navigation
+
+extension EnvironmentValues {
+    /// The current tab's navigation path. Grid and shelf tiles push through it: several NavigationLinks in one
+    /// list row all fire together when the row is tapped, which pushed a stack of pages at once.
+    @Entry var navPath: Binding<NavigationPath>? = nil
+}
+
+/// A tile that opens a page. Use instead of NavigationLink inside grids and shelves.
+struct PushLink<V: Hashable, Label: View>: View {
+    @Environment(\.navPath) private var path
+    let value: V
+    @ViewBuilder let label: () -> Label
+    var body: some View {
+        if let path {
+            Button { tap(); path.wrappedValue.append(value) } label: { label() }.buttonStyle(.plain)
+        } else {
+            NavigationLink(value: value) { label() }.buttonStyle(.plain)
+        }
+    }
+}
+
+// MARK: - Arabic text
+
+extension String {
+    var isArabic: Bool {
+        unicodeScalars.contains { s in
+            let v = s.value
+            return (0x0600...0x06FF).contains(v) || (0x0750...0x077F).contains(v) || (0x08A0...0x08FF).contains(v)
+                || (0xFB50...0xFDFF).contains(v) || (0xFE70...0xFEFF).contains(v)
+        }
+    }
+}
+
+enum ArabicFont {
+    /// Registers the Thmanyah faces bundled in Fonts/ (fetched at build time; the app falls back to the system font without them).
+    static func register() {
+        for u in Bundle.main.urls(forResourcesWithExtension: "otf", subdirectory: "Fonts") ?? [] {
+            CTFontManagerRegisterFontsForURL(u as CFURL, .process, nil)
+        }
+    }
+
+    static func name(_ w: Font.Weight) -> String {
+        switch w {
+        case .ultraLight, .thin, .light: return "thmanyahsans-Light"
+        case .medium: return "thmanyahsans-Medium"
+        case .semibold, .bold: return "thmanyahsans-Bold"
+        case .heavy, .black: return "thmanyahsans-Black"
+        default: return "thmanyahsans-Regular"
+        }
+    }
+
+    static func uiStyle(_ s: Font.TextStyle) -> UIFont.TextStyle {
+        switch s {
+        case .largeTitle: return .largeTitle
+        case .title: return .title1
+        case .title2: return .title2
+        case .title3: return .title3
+        case .headline: return .headline
+        case .subheadline: return .subheadline
+        case .callout: return .callout
+        case .footnote: return .footnote
+        case .caption: return .caption1
+        case .caption2: return .caption2
+        default: return .body
+        }
+    }
+}
+
+extension Font {
+    /// The system font, or Thmanyah Sans when the text is Arabic.
+    static func ar(_ text: String, _ style: Font.TextStyle, _ weight: Font.Weight = .regular) -> Font {
+        guard text.isArabic else { return .system(style, weight: weight) }
+        let size = UIFont.preferredFont(forTextStyle: ArabicFont.uiStyle(style)).pointSize
+        return .custom(ArabicFont.name(weight), size: size, relativeTo: style)
     }
 }

@@ -6,6 +6,7 @@
 # generated
 ios/Pulse.xcodeproj/
 ios/Info.plist
+ios/Fonts/
 .claude/
 __pycache__/
 # leftovers of the removed website and server, and the old Capacitor project

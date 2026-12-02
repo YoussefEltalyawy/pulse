@@ -5,6 +5,7 @@ struct PulseApp: App {
     @State private var player = PlayerModel()
 
     init() {
+        ArabicFont.register()
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20)      // covers stay cached between launches
     }
     @State private var engine = EngineHost.shared

@@ -147,6 +147,8 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     private var loaded = false
     private var loadError: Error?
     private var waiters: [CheckedContinuation<Void, Error>] = []
+    private var hostOK = false
+    private var reloading: Task<Void, Never>?
 
     override init() {
         let cfg = WKWebViewConfiguration()
@@ -182,8 +184,37 @@ final class EngineHost: NSObject, WKNavigationDelegate {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in waiters.append(c) }
     }
 
-    private func call(_ body: String, _ args: [String: Any]) async throws -> Data {
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { Task { await reload() } }
+
+    /// Loads the engine page again (after iOS ended the web view's process, or when the engine script is missing).
+    private func reload() async {
+        if let r = reloading { await r.value; return }
+        let job = Task { @MainActor in
+            loaded = false
+            loadError = nil
+            hostOK = false
+            if let u = URL(string: "app://host/host.html") { webView.load(URLRequest(url: u)) }
+            try? await waitLoaded()
+        }
+        reloading = job
+        await job.value
+        reloading = nil
+    }
+
+    /// True once the engine script has defined window.host (it can be missing for a moment after a load).
+    private func hostReady() async -> Bool {
+        if hostOK { return true }
+        for _ in 0..<40 {
+            if let r = try? await webView.callAsyncJavaScript("return typeof window.host", arguments: [:], in: nil, contentWorld: .page),
+               (r as? String) == "object" { hostOK = true; return true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return false
+    }
+
+    private func call(_ body: String, _ args: [String: Any], retried: Bool = false) async throws -> Data {
         try await waitLoaded()
+        if !(await hostReady()) && !retried { await reload(); return try await call(body, args, retried: true) }
         do {
             let r = try await webView.callAsyncJavaScript(body, arguments: args, in: nil, contentWorld: .page)
             guard let s = r as? String else { throw URLError(.cannotParseResponse) }
@@ -192,6 +223,10 @@ final class EngineHost: NSObject, WKNavigationDelegate {
         } catch {
             let ns = error as NSError
             let msg = (ns.userInfo["WKJavaScriptExceptionMessage"] as? String) ?? error.localizedDescription
+            if !retried && (msg.contains("window.host") || ns.code == WKError.webContentProcessTerminated.rawValue) {
+                await reload()
+                return try await call(body, args, retried: true)
+            }
             status = "Engine error: " + String(msg.prefix(160))
             throw NSError(domain: "engine", code: 1, userInfo: [NSLocalizedDescriptionKey: msg])
         }

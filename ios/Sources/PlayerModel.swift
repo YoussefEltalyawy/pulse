@@ -36,6 +36,11 @@ final class PlayerModel {
     var hasTrack = false                    // false until a song has been played (or restored from last time)
     var index = 0
     var isPlaying = false
+    var isLoading = false                   // a song was chosen and hasn't started yet
+    var isBuffering = false
+    var showsLoading: Bool { isLoading || isBuffering }
+    var dlProgress: [String: Double] = [:]  // songs being saved: -1 waiting, otherwise 0...1
+    private var streamCache: [String: (info: StreamInfo, at: Date)] = [:]
     let time = PlaybackClock()
     var elapsed: Double { get { time.elapsed } set { time.elapsed = newValue } }
     var duration: Double { get { time.duration } set { if abs(time.duration - newValue) > 0.01 { time.duration = newValue } } }
@@ -86,6 +91,19 @@ final class PlayerModel {
     private var startMode: String { UserDefaults.standard.string(forKey: "playbackMode") ?? "auto" }
     private var autoDownload: Bool { UserDefaults.standard.bool(forKey: "autoDl") }
 
+    /// Looks up the next song's stream address while this one plays, so skipping to it starts sooner.
+    private func warmNext() {
+        guard queue.indices.contains(index + 1), !downloadMode else { return }
+        let n = queue[index + 1]
+        guard n.video != true, n.id.count >= 11, !downloads.has(n.id), streamCache[n.id] == nil else { return }
+        let q = quality
+        Task {
+            guard let info = try? await engine.stream(n.id, quality: q) else { return }
+            streamCache = streamCache.filter { Date().timeIntervalSince($0.value.at) < 1200 }
+            streamCache[n.id] = (info, Date())
+        }
+    }
+
     /// "Download songs I play": keeps a copy of the song that is playing. A file already fetched for playback is
     /// copied; a streamed song is downloaded quietly in the background.
     private func autoSave(_ t: Track, file: URL? = nil) {
@@ -121,6 +139,8 @@ final class PlayerModel {
             .sink { [weak self] s in
                 guard let self = self else { return }
                 self.isPlaying = (s != .paused)
+                self.isBuffering = s == .waitingToPlayAtSpecifiedRate
+                if s == .playing { self.isLoading = false }
                 self.updateNowPlaying(force: true)
                 if s == .paused { self.saveState(force: true) }
             }
@@ -274,6 +294,7 @@ final class PlayerModel {
     func saveOffline(_ t: Track, quiet: Bool = false) {
         if downloads.has(t.id) { if !quiet { flash("Already saved") }; return }
         if t.id.count < 11 { if !quiet { flash("This is a sample song") }; return }
+        if dlProgress[t.id] != nil { if !quiet { flash("Already downloading") }; return }
         if !quiet { flash("Downloading \(t.title)…") }
         Task {
             do {
@@ -287,12 +308,14 @@ final class PlayerModel {
 
     /// Saves a whole list sequentially, so playlists do not have to be downloaded song by song.
     func saveOffline(_ list: [Track]) {
-        let missing = list.filter { !downloads.has($0.id) && $0.id.count >= 11 }
+        let missing = list.filter { !downloads.has($0.id) && $0.id.count >= 11 && dlProgress[$0.id] == nil }
         guard !missing.isEmpty else { flash(list.isEmpty ? "Nothing to download" : "Already saved"); return }
         flash("Downloading \(missing.count) song\(missing.count == 1 ? "" : "s")…")
         Task {
             var saved = 0, failed = 0
-            for t in missing {
+            for t in missing { dlProgress[t.id] = -1 }
+            for (i, t) in missing.enumerated() {
+                flash("Downloading \(i + 1) of \(missing.count): \(t.title)")
                 do {
                     try await saveOfflineNow(t)
                     saved += 1
@@ -305,6 +328,8 @@ final class PlayerModel {
     }
 
     private func saveOfflineNow(_ t: Track) async throws {
+        dlProgress[t.id] = 0
+        defer { dlProgress[t.id] = nil }
         let info = try await engine.stream(t.id, quality: downloadQuality)
         let tmp = try await download(info, t, quiet: true)
         let secs = info.approxMs.map { $0 / 1000 } ?? t.seconds        // the real length, so a saved copy plays right
@@ -369,6 +394,7 @@ final class PlayerModel {
         elapsed = 0
         duration = Double(t.seconds)
         status = "Finding the song…"
+        isLoading = true
         player.pause()
         player.replaceCurrentItem(with: nil)
         updateNowPlaying(force: true)
@@ -397,6 +423,7 @@ final class PlayerModel {
             player.replaceCurrentItem(with: AVPlayerItem(url: local))
             player.play()
             status = "Playing a saved copy"
+            warmNext()
             return
         }
         // a copy fetched ahead of time while the previous song played (download-first only)
@@ -409,7 +436,9 @@ final class PlayerModel {
             return
         }
         do {
-            let info = try await engine.stream(t.id, quality: quality)
+            let info: StreamInfo
+            if let c = streamCache.removeValue(forKey: t.id), Date().timeIntervalSince(c.at) < 1200 { info = c.info }   // looked up while the last song played
+            else { info = try await engine.stream(t.id, quality: quality) }
             try Task.checkCancellation()
             expected = Double(info.approxMs ?? 0) / 1000
             status = "Got an address (\((info.bitrate ?? 0) / 1000) kbps). Trying to stream…"
@@ -422,6 +451,7 @@ final class PlayerModel {
             if tryStreaming, let url = URL(string: info.url), let item = await tryStream(url) {
                 fallbackStreak = 0
                 status = "Streaming directly from YouTube"
+                warmNext()
                 // YouTube sometimes accepts the first bytes and refuses later ones: watch for that and switch to a download.
                 for _ in 0..<80 {
                     try? await Task.sleep(nanoseconds: 500_000_000)
@@ -445,9 +475,11 @@ final class PlayerModel {
             player.play()
             status = "Playing from a downloaded file"
             autoSave(t, file: file)
+            warmNext()
         } catch is CancellationError {
         } catch {
             status = "Couldn't play: " + String(error.localizedDescription.prefix(180))
+            isLoading = false
         }
     }
 
@@ -496,6 +528,7 @@ final class PlayerModel {
             data.append(r.body)
             if r.status == 200 { break }
             start += r.body.count
+            if total > 0, dlProgress[t.id] != nil { dlProgress[t.id] = min(1, Double(start) / Double(total)) }
             if total == 0 && r.body.count < chunk { break }
             if r.body.isEmpty { break }
             if total > 0 && !quiet { status = "Downloading… \(min(100, data.count * 100 / total))%" }
@@ -661,7 +694,7 @@ final class PlayerModel {
 
     /// The cover for the lock screen and Control Center.
     private func loadNowArtwork(_ t: Track) async {
-        guard let u = sizedURL(t.thumbnail?.absoluteString, 544) ?? t.thumbnail else { return }
+        guard let u = downloads.artURL(for: t.id) ?? sizedURL(t.thumbnail?.absoluteString, 544) ?? t.thumbnail else { return }
         guard let img = await ImageCache.shared.load(u) else { return }
         guard current.id == t.id else { return }
         nowArtwork = makeNowPlayingArtwork(img)
