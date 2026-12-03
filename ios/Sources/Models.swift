@@ -39,13 +39,14 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
 /// A remote image cropped to fill whatever square it is given. (A 16:9 video thumbnail must not widen its parent.)
 struct RemoteSquare: View {
     let url: URL?
+    var px: Int = 360
     var body: some View {
         Color.clear
             .overlay {
                 ZStack {
-                    LinearGradient(colors: [Theme.surface, Theme.surface.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Theme.placeholder
                     if let u = url {
-                        CachedImage(url: u)
+                        CachedImage(url: resized(u, px), maxPixels: CGFloat(px))
                     }
                 }
             }
@@ -53,20 +54,33 @@ struct RemoteSquare: View {
     }
 }
 
-/// Cover art: the real image when there is one, over a gradient so there is never a blank square.
+/// Cover art: the saved copy for downloaded songs, otherwise the online image, over a quiet neutral square.
 struct Cover: View {
     let track: Track
     var radius: CGFloat = 8
+    /// Pixels to load (the longest side). Small rows load small images, which arrive much faster.
+    var px: Int = 360
     var body: some View {
         Color.clear
             .overlay {
                 ZStack {
-                    track.art
-                    if let u = track.thumbnail {
-                        CachedImage(url: u)
+                    Theme.placeholder
+                    if let local = Downloads.current?.artURL(for: track.id) {
+                        CachedImage(url: local, maxPixels: CGFloat(px))
+                    } else if let u = track.thumbnail {
+                        CachedImage(url: resized(u, px), maxPixels: CGFloat(px))
+                    } else {
+                        Image(systemName: "music.note").font(.title3).foregroundStyle(Theme.muted)
                     }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
+}
+
+/// A Google-hosted cover at the given size (other addresses are left alone).
+func resized(_ u: URL, _ px: Int) -> URL {
+    let s = u.absoluteString
+    guard s.range(of: "=w\\d+-h\\d+", options: .regularExpression) != nil else { return u }
+    return sizedURL(s, px) ?? u
 }

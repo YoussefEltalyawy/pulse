@@ -13,8 +13,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Show toolchain
-        run: xcodebuild -version
+      # Liquid Glass needs the iOS 26 SDK: use the newest Xcode 26 on the runner.
+      - name: Select Xcode 26
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$X/Contents/Developer"
+          xcodebuild -version
+
+      # Thmanyah Sans for Arabic text. Its license allows personal use only, so it is fetched here for your own build
+      # instead of being kept in this public repository.
+      - name: Fetch the Arabic font
+        working-directory: ios
+        run: |
+          mkdir -p Fonts
+          for w in Light Regular Medium Bold Black; do
+            curl -fsSL -o "Fonts/thmanyah-sans-$w.otf" \
+              "https://raw.githubusercontent.com/EngDawood/thmanyah-font-web/b2c95f39e8ba89e8b235e9f2ec913ae84adc44f6/fonts/thmanyah-sans/otf/thmanyah-sans-$w.otf" || echo "Font $w unavailable"
+          done
+          ls -l Fonts
 
       - name: Generate the Xcode project
         working-directory: ios

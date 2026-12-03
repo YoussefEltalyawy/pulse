@@ -1,38 +1,81 @@
 import SwiftUI
+import ImageIO
 
 /// Decoded covers kept in memory, so scrolling a list shows them at once instead of reloading them every time a row comes back.
-/// NSCache is thread-safe, so sharing this class between threads is safe.
+/// Downloads go through their own session with a large disk cache, identical requests share one download, and pictures are
+/// decoded straight to the size they are drawn at (much faster than decoding the full image and scaling it).
 final class ImageCache: @unchecked Sendable {
     static let shared = ImageCache()
     private let cache = NSCache<NSURL, UIImage>()
-    private init() { cache.countLimit = 400 }
+    private let lock = NSLock()
+    private var inFlight: [URL: Task<UIImage?, Never>] = [:]
+    private let session: URLSession
+
+    private init() {
+        cache.totalCostLimit = 120 << 20
+        let cfg = URLSessionConfiguration.default
+        cfg.urlCache = URLCache(memoryCapacity: 32 << 20, diskCapacity: 600 << 20, diskPath: "covers")
+        cfg.requestCachePolicy = .returnCacheDataElseLoad
+        cfg.httpMaximumConnectionsPerHost = 10
+        cfg.timeoutIntervalForRequest = 20
+        session = URLSession(configuration: cfg)
+    }
 
     func image(_ url: URL) -> UIImage? { cache.object(forKey: url as NSURL) }
 
-    /// From memory, or downloaded and decoded off the main thread.
-    func load(_ url: URL) async -> UIImage? {
+    /// From memory, or downloaded and decoded off the main thread. `maxPixels` is the longest side to decode to.
+    func load(_ url: URL, maxPixels: CGFloat = 600) async -> UIImage? {
         if let hit = image(url) { return hit }
-        guard let (data, _) = try? await URLSession.shared.data(from: url), let raw = UIImage(data: data) else { return nil }
-        let ready = await raw.byPreparingForDisplay() ?? raw
-        cache.setObject(ready, forKey: url as NSURL)
-        return ready
+        if let running = lock.withLock({ inFlight[url] }) { return await running.value }
+        let session = self.session
+        let job = Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let (data, _) = try? await session.data(from: url) else { return nil }
+            return Self.decode(data, maxPixels: maxPixels)
+        }
+        lock.withLock { inFlight[url] = job }
+        let img = await job.value
+        lock.withLock { inFlight[url] = nil }
+        if let img { cache.setObject(img, forKey: url as NSURL, cost: Int(img.size.width * img.size.height * img.scale * img.scale * 4)) }
+        return img
+    }
+
+    /// Starts loading covers that are about to scroll into view.
+    func prefetch(_ urls: [URL], maxPixels: CGFloat = 300) {
+        for u in urls.prefix(24) where image(u) == nil {
+            Task(priority: .utility) { _ = await load(u, maxPixels: maxPixels) }
+        }
+    }
+
+    private static func decode(_ data: Data, maxPixels: CGFloat) -> UIImage? {
+        let opts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithData(data as CFData, opts) else { return UIImage(data: data) }
+        let thumb = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixels),
+        ] as CFDictionary
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, thumb) else { return UIImage(data: data) }
+        return UIImage(cgImage: cg)
     }
 }
 
-/// A remote image that fills its frame. It is shown immediately when it is already cached.
+/// A remote image that fills its frame. It is shown immediately when it is already cached, and fades in otherwise.
 struct CachedImage: View {
     let url: URL?
+    var maxPixels: CGFloat = 600
     @State private var img: UIImage?
 
-    init(url: URL?) {
+    init(url: URL?, maxPixels: CGFloat = 600) {
         self.url = url
+        self.maxPixels = maxPixels
         _img = State(initialValue: url.flatMap { ImageCache.shared.image($0) })
     }
 
     var body: some View {
-        Group {
+        ZStack {
             if let img = img {
-                Image(uiImage: img).resizable().scaledToFill()
+                Image(uiImage: img).resizable().scaledToFill().transition(.opacity)
             } else {
                 Color.clear
             }
@@ -40,7 +83,8 @@ struct CachedImage: View {
         .task(id: url) {
             guard let u = url else { img = nil; return }
             if let c = ImageCache.shared.image(u) { img = c; return }
-            img = await ImageCache.shared.load(u)
+            let loaded = await ImageCache.shared.load(u, maxPixels: maxPixels)
+            withAnimation(.easeOut(duration: 0.2)) { img = loaded }
         }
     }
 }

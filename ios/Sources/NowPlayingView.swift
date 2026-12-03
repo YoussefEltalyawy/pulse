@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import MediaPlayer
 
 struct NowPlayingView: View {
     @Environment(PlayerModel.self) private var player
@@ -8,126 +9,214 @@ struct NowPlayingView: View {
     var body: some View {
         let t = player.current
         ZStack {
-            Theme.bg.ignoresSafeArea()
-            t.art.opacity(0.45).blur(radius: 70).ignoresSafeArea()
-            LinearGradient(colors: [Theme.bg.opacity(0.35), Theme.bg.opacity(0.92)], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
+            NowPlayingBackdrop(track: t)
 
-            VStack(spacing: 18) {
-                Capsule().fill(Color.primary.opacity(0.3)).frame(width: 40, height: 5).padding(.top, 8)
+            VStack(spacing: 0) {
+                Capsule().fill(Color.white.opacity(0.4)).frame(width: 38, height: 5).padding(.top, 10).padding(.bottom, 14)
 
-                Picker("", selection: $page) {
-                    Text("Song").tag(0)
-                    Text("Lyrics").tag(1)
-                    Text("Queue").tag(2)
+                if page == 0 {
+                    Cover(track: t, radius: 14, px: 1000)
+                        .aspectRatio(1, contentMode: .fit)
+                        .shadow(color: Color.black.opacity(0.45), radius: 28, y: 16)
+                        .scaleEffect(player.isPlaying ? 1 : 0.84)
+                        .animation(.spring(response: 0.5, dampingFraction: 0.72), value: player.isPlaying)
+                        .padding(.horizontal, 26)
+                        .frame(maxHeight: .infinity)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    titleRow(t).padding(.horizontal, 26)
+                } else {
+                    HStack(spacing: 12) {
+                        Cover(track: t, radius: 8, px: 200).frame(width: 60, height: 60)
+                            .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
+                        titleText(t, compact: true)
+                        Spacer(minLength: 6)
+                        likeButton(t)
+                        moreMenu(t)
+                    }
+                    .padding(.horizontal, 22)
+                    Group {
+                        if page == 1 { LyricsView() } else { QueueView() }
+                    }
+                    .frame(maxHeight: .infinity)
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.05),
+                                                 .init(color: .black, location: 0.92), .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 28)
 
-                Group {
-                    switch page {
-                    case 1: LyricsView()
-                    case 2: QueueView()
-                    default:
-                        Cover(track: t, radius: 18)
-                            .aspectRatio(1, contentMode: .fit)
-                            .shadow(color: Color.black.opacity(0.5), radius: 30, y: 18)
-                            .scaleEffect(player.isPlaying ? 1 : 0.9)
-                            .animation(.spring(response: 0.45, dampingFraction: 0.75), value: player.isPlaying)
-                            .padding(.horizontal, 28)
-                            .frame(maxHeight: .infinity)
-                    }
-                }
-                .frame(maxHeight: .infinity)
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(t.title).font(.title2.bold()).lineLimit(1)
-                        Text(t.artist).font(.body).foregroundStyle(Theme.muted).lineLimit(1)
-                    }
-                    Spacer()
-                    Button { tap(.medium); player.dislike(t) } label: {
-                        Image(systemName: player.lib.isDisliked(t) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                            .font(.title3)
-                            .foregroundStyle(player.lib.isDisliked(t) ? Theme.accent : Theme.muted)
-                            .frame(width: 44, height: 48)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Not interested")
-                    Button {
-                        tap(.medium)
-                        if player.downloads.has(t.id) { player.removeDownload(t) } else { player.saveOffline(t) }
-                    } label: {
-                        Image(systemName: player.downloads.has(t.id) ? "arrow.down.circle.fill" : "arrow.down.circle")
-                            .font(.title3)
-                            .foregroundStyle(player.downloads.has(t.id) ? Theme.accent : Color.primary)
-                            .frame(width: 44, height: 48)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(player.downloads.has(t.id) ? "Remove download" : "Download")
-                    Button { tap(.medium); player.toggleLike(t) } label: {
-                        Image(systemName: player.liked.contains(t.id) ? "heart.fill" : "heart")
-                            .font(.title2)
-                            .foregroundStyle(player.liked.contains(t.id) ? Theme.accent : Color.primary)
-                            .frame(width: 48, height: 48)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 28)
-
-                ScrubberView()
-                    .padding(.horizontal, 28)
-
-                HStack(spacing: 24) {
-                    Button { tap(); player.toggleShuffle() } label: {
-                        Image(systemName: "shuffle").font(.title3).foregroundStyle(player.shuffle ? Theme.accent : Theme.muted)
-                    }
-                    .accessibilityLabel("Shuffle")
-                    Button { tap(); player.previous() } label: { Image(systemName: "backward.fill").font(.title) }
-                    Button { tap(.medium); player.toggle() } label: {
-                        Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 72))
-                    }
-                    Button { tap(); player.next() } label: { Image(systemName: "forward.fill").font(.title) }
-                    Button { tap(); player.cycleRepeat() } label: {
-                        Image(systemName: player.repeatMode == 2 ? "repeat.1" : "repeat").font(.title3).foregroundStyle(player.repeatMode == 0 ? Theme.muted : Theme.accent)
-                    }
-                    .accessibilityLabel("Repeat")
-                }
-                .buttonStyle(.plain)
-
-                HStack(spacing: 22) {
-                    Menu {
-                        ForEach([0.75, 1, 1.25, 1.5, 2] as [Float], id: \.self) { s in
-                            Button { player.setSpeed(s) } label: {
-                                if player.speed == s { Label(String(format: "%g×", s), systemImage: "checkmark") } else { Text(String(format: "%g×", s)) }
-                            }
-                        }
-                    } label: { Label(String(format: "%g×", player.speed), systemImage: "speedometer") }
-
-                    Menu {
-                        Button("Off") { player.setSleep(minutes: nil) }
-                        Button("15 minutes") { player.setSleep(minutes: 15) }
-                        Button("30 minutes") { player.setSleep(minutes: 30) }
-                        Button("60 minutes") { player.setSleep(minutes: 60) }
-                        Button("End of this song") { player.setSleep(minutes: 0) }
-                    } label: { Label(player.sleepLabel ?? "Sleep", systemImage: "moon.zzz") }
-
-                    Button { tap(); player.startRadio(t) } label: { Label("Radio", systemImage: "dot.radiowaves.left.and.right") }
-                    Button { player.saveToFiles(t) } label: { Label("Export", systemImage: "square.and.arrow.up") }
-                    AirPlayButton().frame(width: 30, height: 30)
-                }
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Color.primary.opacity(0.8))
-
-                Text(player.status)
-                    .font(.caption2)
-                    .foregroundStyle(Theme.muted)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 14)
+                ScrubberView().padding(.horizontal, 26).padding(.top, 18)
+                transport.padding(.top, 6)
+                VolumeRow().padding(.horizontal, 26).padding(.top, 10)
+                bottomBar.padding(.top, 14).padding(.bottom, 10)
             }
         }
+        .foregroundStyle(Color.white)
+        .environment(\.colorScheme, .dark)
+        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: page)
     }
+
+    private func titleText(_ t: Track, compact: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(t.title).font(compact ? .ar(t.title, .headline, .semibold) : .ar(t.title, .title3, .bold)).lineLimit(1)
+            Text(t.artist).font(.ar(t.artist, compact ? .subheadline : .title3)).foregroundStyle(Color.white.opacity(0.65)).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func titleRow(_ t: Track) -> some View {
+        HStack(spacing: 10) {
+            titleText(t)
+            likeButton(t)
+            moreMenu(t)
+        }
+        .padding(.top, 8)
+    }
+
+    private func likeButton(_ t: Track) -> some View {
+        let on = player.liked.contains(t.id)
+        return GlassIconButton(symbol: on ? "heart.fill" : "heart", size: 36, color: on ? Theme.accent : Color.white,
+                               label: on ? "Remove from liked" : "Like") { player.toggleLike(t) }
+            .symbolEffect(.bounce, value: on)
+    }
+
+    private func moreMenu(_ t: Track) -> some View {
+        Menu {
+            TrackMenuItems(track: t)
+            Button { tap(.medium); player.dislike(t) } label: {
+                Label(player.lib.isDisliked(t) ? "Undo not interested" : "Not interested", systemImage: "hand.thumbsdown")
+            }
+            Divider()
+            Menu {
+                ForEach([0.75, 1, 1.25, 1.5, 2] as [Float], id: \.self) { s in
+                    Button { player.setSpeed(s) } label: {
+                        if player.speed == s { Label(String(format: "%g×", s), systemImage: "checkmark") } else { Text(String(format: "%g×", s)) }
+                    }
+                }
+            } label: { Label("Speed (\(String(format: "%g×", player.speed)))", systemImage: "gauge.with.dots.needle.67percent") }
+            Menu {
+                Button("Off") { player.setSleep(minutes: nil) }
+                Button("15 minutes") { player.setSleep(minutes: 15) }
+                Button("30 minutes") { player.setSleep(minutes: 30) }
+                Button("60 minutes") { player.setSleep(minutes: 60) }
+                Button("End of this song") { player.setSleep(minutes: 0) }
+            } label: { Label(player.sleepLabel.map { "Sleep timer: \($0)" } ?? "Sleep timer", systemImage: "moon.zzz") }
+            if !player.status.isEmpty { Section(player.status) {} }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
+                .frame(width: 36, height: 36).contentShape(Circle())
+        }
+        .glassCircle()
+        .accessibilityLabel("More")
+    }
+
+    private var transport: some View {
+        HStack {
+            Button { tap(); player.toggleShuffle() } label: {
+                Image(systemName: "shuffle").font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(player.shuffle ? Theme.accent : Color.white.opacity(0.6)).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Shuffle")
+            Spacer()
+            Button { tap(); player.previous() } label: {
+                Image(systemName: "backward.fill").font(.system(size: 30)).frame(width: 60, height: 60)
+            }
+            .accessibilityLabel("Previous")
+            Spacer()
+            Button { tap(.medium); player.toggle() } label: {
+                ZStack {
+                    if player.showsLoading {
+                        ProgressView().controlSize(.large).tint(Color.white)
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 46, weight: .bold))
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                }
+                .foregroundStyle(Color.white)
+                .frame(width: 76, height: 76)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+            Spacer()
+            Button { tap(); player.next() } label: {
+                Image(systemName: "forward.fill").font(.system(size: 30)).frame(width: 60, height: 60)
+            }
+            .accessibilityLabel("Next")
+            Spacer()
+            Button { tap(); player.cycleRepeat() } label: {
+                Image(systemName: player.repeatMode == 2 ? "repeat.1" : "repeat").font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(player.repeatMode == 0 ? Color.white.opacity(0.6) : Theme.accent).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Repeat")
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+    }
+
+    private var bottomBar: some View {
+        HStack {
+            pageButton(1, "quote.bubble", "Lyrics")
+            Spacer()
+            AirPlayButton().frame(width: 44, height: 44)
+            Spacer()
+            pageButton(2, "list.bullet", "Queue")
+        }
+        .padding(.horizontal, 48)
+    }
+
+    private func pageButton(_ p: Int, _ symbol: String, _ label: String) -> some View {
+        Button { tap(); page = page == p ? 0 : p } label: {
+            Image(systemName: page == p ? symbol + ".fill" : symbol)
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(page == p ? Color.black : Color.white.opacity(0.8))
+                .frame(width: 44, height: 44)
+                .background { if page == p { Circle().fill(Color.white.opacity(0.9)) } }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// The blurred, saturated cover filling the Now Playing screen, as in Apple Music.
+struct NowPlayingBackdrop: View {
+    let track: Track
+    var body: some View {
+        ZStack {
+            Color.black
+            Color(white: 0.08)
+            Cover(track: track, radius: 0, px: 300)
+                .scaleEffect(1.8)
+                .blur(radius: 60)
+                .saturation(1.5)
+                .opacity(0.9)
+            LinearGradient(colors: [Color.black.opacity(0.15), Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.6), value: track.id)
+    }
+}
+
+/// The system volume, as a slim bar between two speaker icons.
+struct VolumeRow: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "speaker.fill").font(.caption)
+            SystemVolumeSlider().frame(height: 30)
+            Image(systemName: "speaker.wave.3.fill").font(.caption)
+        }
+        .foregroundStyle(Color.white.opacity(0.6))
+    }
+}
+
+struct SystemVolumeSlider: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let v = MPVolumeView(frame: .zero)
+        v.tintColor = .white
+        v.setVolumeThumbImage(UIImage(), for: .normal)
+        return v
+    }
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
 }
 
 struct LyricsView: View {
@@ -164,14 +253,16 @@ struct LyricsView: View {
 
     private func synced(_ lines: [LyricLine], source: String?) -> some View {
         let active = activeIndex(lines)
+        let rtl = lines.contains { $0.text.isArabic }
         return ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: rtl ? .trailing : .leading, spacing: 16) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
                         Text(line.text.isEmpty ? "♪" : line.text)
-                            .font(.title2.bold())
+                            .font(.ar(line.text, .title2, .bold))
+                            .multilineTextAlignment(rtl ? .trailing : .leading)
                             .foregroundStyle(i == active ? Color.primary : Color.primary.opacity(0.32))
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
                             .contentShape(Rectangle())
                             .onTapGesture { if let s = line.start { tap(); player.seekTo(seconds: s) } }
                             .id(i)
@@ -186,9 +277,12 @@ struct LyricsView: View {
     }
 
     private func plain(_ l: Lyrics) -> some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(l.lyrics ?? "").font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
+        let text = l.lyrics ?? ""
+        let rtl = text.isArabic
+        return ScrollView(showsIndicators: false) {
+            VStack(alignment: rtl ? .trailing : .leading, spacing: 10) {
+                Text(text).font(.ar(text, .title3, .semibold)).multilineTextAlignment(rtl ? .trailing : .leading)
+                    .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
                 if let s = l.source { Text(s).font(.caption).foregroundStyle(Theme.muted) }
             }
             .padding(.horizontal, 28)
@@ -225,7 +319,7 @@ struct QueueView: View {
     }
 }
 
-/// The seek bar and the two times. It is the only part of Now Playing that redraws as the song plays.
+/// The seek bar and the two times: a slim line that grows while you drag it. Only this part redraws as the song plays.
 struct ScrubberView: View {
     @Environment(PlayerModel.self) private var player
     @Environment(PlaybackClock.self) private var time
@@ -235,21 +329,40 @@ struct ScrubberView: View {
         let total = max(1, time.duration)
         let fraction = scrubbing ?? min(1, time.elapsed / total)
         VStack(spacing: 4) {
-            Slider(
-                value: Binding(get: { fraction }, set: { scrubbing = $0 }),
-                in: 0...1,
-                onEditingChanged: { editing in
-                    if !editing, let s = scrubbing { player.seek(s); scrubbing = nil; tap() }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.22))
+                    Capsule().fill(Color.primary.opacity(scrubbing == nil ? 0.8 : 1))
+                        .frame(width: max(0, g.size.width * fraction))
                 }
-            )
-            .tint(Theme.accent)
+                .frame(height: scrubbing == nil ? 6 : 12)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { v in scrubbing = min(1, max(0, v.location.x / max(1, g.size.width))) }
+                        .onEnded { _ in
+                            if let s = scrubbing { player.seek(s); tap() }
+                            scrubbing = nil
+                        }
+                )
+            }
+            .frame(height: 22)
+            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: scrubbing == nil)
             HStack {
                 Text(clock(fraction * total))
                 Spacer()
                 Text("-" + clock((1 - fraction) * total))
             }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(Theme.muted)
+            .font(.caption2.weight(.medium).monospacedDigit())
+            .foregroundStyle(Color.primary.opacity(0.55))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Position")
+        .accessibilityValue(clock(fraction * total))
+        .accessibilityAdjustableAction { dir in
+            let step = 10 / total
+            player.seek(min(1, max(0, fraction + (dir == .increment ? step : -step))))
         }
     }
 }

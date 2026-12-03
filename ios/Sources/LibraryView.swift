@@ -21,6 +21,28 @@ struct LibraryView: View {
         let lib = player.lib
         NavigationStack {
             List {
+                Button { tap(); showSpotify = true } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "square.and.arrow.down.on.square.fill")
+                            .font(.title3).foregroundStyle(Color.black)
+                            .frame(width: 44, height: 44)
+                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Import from Spotify").font(.body.weight(.semibold))
+                            Text("Bring over a playlist, album or song").font(.subheadline).foregroundStyle(Theme.muted)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted)
+                    }
+                    .padding(12)
+                    .frostedCard(radius: 18)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
+
                 NavigationLink(value: LibSource.likes) {
                     entry("heart.fill", "Liked songs", songsLabel(lib.likes.count))
                 }
@@ -43,7 +65,7 @@ struct LibraryView: View {
                 Section {
                     ForEach(lib.playlists) { p in
                         NavigationLink(value: LibSource.playlist(p.id)) {
-                            entry("music.note.list", p.name, songsLabel(p.tracks.count))
+                            playlistEntry(p)
                         }
                         .listRowBackground(Color.clear)
                         .contextMenu {
@@ -80,7 +102,7 @@ struct LibraryView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(Theme.bg)
+            .pulseBackground()
             .miniPlayerClearance()
             .navigationTitle("Library")
             .toolbar {
@@ -89,7 +111,7 @@ struct LibraryView: View {
                     Menu {
                         Button { picking = true } label: { Label("Import backup", systemImage: "square.and.arrow.down") }
                         Button { exportBackup() } label: { Label("Back up to a file", systemImage: "square.and.arrow.up") }
-                        Button { showSpotify = true } label: { Label("Import Spotify playlist", systemImage: "music.note.list") }
+                        Button { showSpotify = true } label: { Label("Import from Spotify", systemImage: "music.note.list") }
                         Button { showList = true } label: { Label("Search a list", systemImage: "list.bullet.rectangle") }
                     } label: { Image(systemName: "ellipsis.circle") }
                 }
@@ -125,15 +147,29 @@ struct LibraryView: View {
         } catch { player.notify("Couldn't make the backup: " + error.localizedDescription) }
     }
 
+    private func playlistEntry(_ p: Playlist) -> some View {
+        HStack(spacing: 14) {
+            PlaylistArt(tracks: p.tracks)
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.name).font(.ar(p.name, .body, .semibold)).lineLimit(1)
+                Text(songsLabel(p.tracks.count)).font(.subheadline).foregroundStyle(Theme.muted)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
     private func entry(_ icon: String, _ title: String, _ subtitle: String) -> some View {
         HStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.title3)
                 .foregroundStyle(Theme.accent)
                 .frame(width: 44, height: 44)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.accent.opacity(0.2), lineWidth: 0.6))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.semibold)).lineLimit(1)
+                Text(title).font(.ar(title, .body, .semibold)).lineLimit(1)
                 Text(subtitle).font(.subheadline).foregroundStyle(Theme.muted)
             }
         }
@@ -171,12 +207,31 @@ struct TrackListScreen: View {
                     .foregroundStyle(Theme.muted)
                     .listRowBackground(Color.clear)
             } else {
+                if case .playlist = source {
+                    VStack(spacing: 12) {
+                        PlaylistArt(tracks: list, px: 300)
+                            .frame(width: 230, height: 230)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .shadow(color: .black.opacity(0.35), radius: 20, y: 10)
+                        Text(title).font(.ar(title, .title2, .bold)).multilineTextAlignment(.center).lineLimit(2)
+                        Text("\(list.count) song\(list.count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(Theme.muted)
+                        PlayShuffleBar(play: { player.play(list[0], in: list) },
+                                       shuffle: {
+                                           if !player.shuffle { player.toggleShuffle() }
+                                           if let r = list.randomElement() { player.play(r, in: list) }
+                                       })
+                            .padding(.top, 4)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 20)
+                    .homeRow(top: 8, bottom: 14)
+                }
                 SongList(tracks: list, onRemove: removeAction)
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .pulseBackground()
         .miniPlayerClearance()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -209,5 +264,43 @@ struct TrackListScreen: View {
         case .downloads: return { t in player.removeDownload(t) }
         case .history: return nil
         }
+    }
+}
+
+/// A playlist cover made from its songs' artwork: one cover, or four in a grid when the songs have different covers.
+struct PlaylistArt: View {
+    let tracks: [Track]
+    var px: Int = 200
+    var body: some View {
+        let covers = Self.picks(tracks)
+        Group {
+            if covers.count >= 4 {
+                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                    GridRow { cell(covers[0]); cell(covers[1]) }
+                    GridRow { cell(covers[2]); cell(covers[3]) }
+                }
+            } else if let first = covers.first {
+                Cover(track: first, radius: 0, px: px * 2)
+            } else {
+                ZStack {
+                    Theme.placeholder
+                    Image(systemName: "music.note.list").font(.title2).foregroundStyle(Theme.accent)
+                }
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+
+    private func cell(_ t: Track) -> some View { Cover(track: t, radius: 0, px: px).aspectRatio(1, contentMode: .fit) }
+
+    static func picks(_ tracks: [Track]) -> [Track] {
+        var seen = Set<String>()
+        var out: [Track] = []
+        for t in tracks {
+            guard let u = t.thumbnail else { continue }
+            if seen.insert(t.album ?? u.absoluteString).inserted { out.append(t) }
+            if out.count == 4 { break }
+        }
+        return out
     }
 }

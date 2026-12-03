@@ -10,6 +10,13 @@ workflows:
       - name: Show toolchain
         script: xcodebuild -version
 
+      - name: Fetch the Arabic font
+        script: |
+          mkdir -p ios/Fonts
+          for w in Light Regular Medium Bold Black; do
+            curl -fsSL -o "ios/Fonts/thmanyah-sans-$w.otf" "https://raw.githubusercontent.com/EngDawood/thmanyah-font-web/b2c95f39e8ba89e8b235e9f2ec913ae84adc44f6/fonts/thmanyah-sans/otf/thmanyah-sans-$w.otf" || echo "Font $w unavailable"
+          done
+
       - name: Generate the Xcode project
         script: |
           set -euo pipefail

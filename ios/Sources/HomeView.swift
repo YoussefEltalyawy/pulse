@@ -3,27 +3,108 @@ import SwiftUI
 struct TrackRow: View {
     let track: Track
     let playing: Bool
+    var showsMenu = false
     var body: some View {
         HStack(spacing: 12) {
-            Cover(track: track, radius: 8).frame(width: 52, height: 52)
+            Cover(track: track, radius: 6, px: 150).frame(width: 48, height: 48)
                 .overlay {
-                    if playing { Image(systemName: "waveform").foregroundStyle(.white) }
+                    if playing {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.black.opacity(0.35))
+                        Image(systemName: "waveform").font(.subheadline.weight(.bold)).foregroundStyle(.white)
+                            .symbolEffect(.variableColor.iterative, options: .repeating)
+                    }
                 }
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    if playing { Image(systemName: "waveform").font(.caption.weight(.bold)).foregroundStyle(Theme.accent) }
-                    Text(track.title).font(.body.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
+                Text(track.title).font(.ar(track.title, .body)).foregroundStyle(playing ? Theme.accent : Color.primary).lineLimit(1)
+                HStack(spacing: 4) {
+                    if track.video == true { Image(systemName: "play.rectangle.fill").font(.caption2) }
+                    Text(track.artist).font(.ar(track.artist, .subheadline)).lineLimit(1)
                 }
-                Text(track.artist).font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1)
+                .font(.subheadline).foregroundStyle(Theme.muted)
             }
-            Spacer()
-            Text(clock(Double(track.seconds))).font(.footnote.monospacedDigit()).foregroundStyle(Theme.muted)
+            Spacer(minLength: 8)
+            if showsMenu {
+                TrackMenuButton(track: track)
+            } else {
+                Text(clock(Double(track.seconds))).font(.footnote.monospacedDigit()).foregroundStyle(Theme.muted)
+            }
         }
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
     }
 }
 
-/// Song list with the same swipes as the web app: right = like, left = play next.
+/// Everything you can do with a song, shared by the ⋯ button and the long-press menu.
+struct TrackMenuItems: View {
+    @Environment(PlayerModel.self) private var player
+    let track: Track
+    var body: some View {
+        let t = track
+        Button { player.playNext(t) } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
+        Button { player.addToQueue(t) } label: { Label("Add to queue", systemImage: "text.append") }
+        Button { player.startRadio(t) } label: { Label("Start radio", systemImage: "dot.radiowaves.left.and.right") }
+        Divider()
+        Button { player.toggleLike(t) } label: {
+            Label(player.liked.contains(t.id) ? "Remove from liked" : "Like", systemImage: player.liked.contains(t.id) ? "heart.slash" : "heart")
+        }
+        Menu {
+            ForEach(player.lib.playlists) { p in
+                Button(p.name) { player.add(t, to: p) }
+            }
+            Button { player.requestPlaylist(for: t) } label: { Label("New playlist…", systemImage: "plus") }
+        } label: { Label("Add to playlist", systemImage: "music.note.list") }
+        if player.downloads.has(t.id) {
+            Button(role: .destructive) { player.removeDownload(t) } label: { Label("Remove download", systemImage: "trash") }
+        } else {
+            Button { player.saveOffline(t) } label: { Label("Download", systemImage: "arrow.down.circle") }
+        }
+        Button { player.saveToFiles(t) } label: { Label("Save to Files…", systemImage: "square.and.arrow.up") }
+    }
+}
+
+/// Saved, waiting to download, or a ring filling up while it downloads.
+struct DownloadBadge: View {
+    @Environment(PlayerModel.self) private var player
+    let id: String
+    var body: some View {
+        if let p = player.dlProgress[id] {
+            if p < 0 {
+                Image(systemName: "clock").font(.caption).foregroundStyle(Theme.muted).accessibilityLabel("Waiting to download")
+            } else {
+                ZStack {
+                    Circle().stroke(Color.primary.opacity(0.15), lineWidth: 2)
+                    Circle().trim(from: 0, to: max(0.04, p))
+                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 14, height: 14)
+                .animation(.linear(duration: 0.25), value: p)
+                .accessibilityLabel("Downloading \(Int(p * 100))%")
+            }
+        } else if player.downloads.has(id) {
+            Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(Theme.accent).accessibilityLabel("Downloaded")
+        }
+    }
+}
+
+/// The ⋯ at the end of a song row, plus a small mark when the song is saved offline.
+struct TrackMenuButton: View {
+    @Environment(PlayerModel.self) private var player
+    let track: Track
+    var body: some View {
+        HStack(spacing: 2) {
+            DownloadBadge(id: track.id)
+            Menu { TrackMenuItems(track: track) } label: {
+                Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.7))
+                    .frame(width: 36, height: 40).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("More")
+        }
+    }
+}
+
+/// Song list with swipes: right = like, left = play next. Each row has a ⋯ menu and a long-press menu.
 struct SongList: View {
     @Environment(PlayerModel.self) private var player
     let tracks: [Track]
@@ -31,7 +112,8 @@ struct SongList: View {
 
     var body: some View {
         ForEach(tracks) { t in
-            TrackRow(track: t, playing: player.current == t && player.isPlaying)
+            TrackRow(track: t, playing: player.current == t && player.isPlaying, showsMenu: true)
+                .padding(.horizontal, 4)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .onTapGesture { tap(); player.play(t, in: tracks) }
@@ -51,27 +133,9 @@ struct SongList: View {
                         .tint(Theme.accent)
                     }
                 }
-                .contextMenu {
-                    Button { player.startRadio(t) } label: { Label("Start radio", systemImage: "dot.radiowaves.left.and.right") }
-                    Button { player.playNext(t) } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
-                    Button { player.addToQueue(t) } label: { Label("Add to queue", systemImage: "text.append") }
-                    Menu {
-                        ForEach(player.lib.playlists) { p in
-                            Button(p.name) { player.add(t, to: p) }
-                        }
-                        Button { player.requestPlaylist(for: t) } label: { Label("New playlist…", systemImage: "plus") }
-                    } label: { Label("Add to playlist", systemImage: "music.note.list") }
-                    Button { player.toggleLike(t) } label: {
-                        Label(player.liked.contains(t.id) ? "Remove from liked" : "Like", systemImage: player.liked.contains(t.id) ? "heart.slash" : "heart")
-                    }
-                    if player.downloads.has(t.id) {
-                        Button(role: .destructive) { player.removeDownload(t) } label: { Label("Remove download", systemImage: "trash") }
-                    } else {
-                        Button { player.saveOffline(t) } label: { Label("Download", systemImage: "arrow.down.circle") }
-                    }
-                    Button { player.saveToFiles(t) } label: { Label("Save to Files…", systemImage: "square.and.arrow.up") }
-                }
+                .contextMenu { TrackMenuItems(track: t) }
         }
+        .onAppear { ImageCache.shared.prefetch(tracks.prefix(20).compactMap { $0.thumbnail.map { resized($0, 150) } }, maxPixels: 150) }
     }
 }
 
@@ -93,19 +157,19 @@ struct TrackShelf: View {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(tracks) { t in
                             VStack(alignment: .leading, spacing: 5) {
-                                Cover(track: t, radius: 12).frame(width: 130, height: 130)
-                                Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1).frame(width: 130, alignment: .leading)
-                                Text(t.artist).font(.caption).foregroundStyle(Theme.muted).lineLimit(1).frame(width: 130, alignment: .leading)
+                                Cover(track: t, radius: 10, px: 450).frame(width: 150, height: 150)
+                                    .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+                                Text(t.title).font(.ar(t.title, .subheadline, .medium)).lineLimit(1).frame(width: 150, alignment: .leading)
+                                Text(t.artist).font(.ar(t.artist, .caption)).foregroundStyle(Theme.muted).lineLimit(1).frame(width: 150, alignment: .leading)
                             }
+                            .contentShape(Rectangle())
                             .onTapGesture { tap(); player.play(t, in: tracks) }
-                            .contextMenu {
-                                Button { player.startRadio(t) } label: { Label("Start radio", systemImage: "dot.radiowaves.left.and.right") }
-                                Button { player.playNext(t) } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
-                                Button { player.toggleLike(t) } label: { Label("Like", systemImage: "heart") }
-                            }
+                            .contextMenu { TrackMenuItems(track: t) }
                         }
                     }
+                    .padding(.trailing, 20)
                 }
+                .scrollClipDisabled()
             }
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
@@ -162,13 +226,20 @@ struct HomeView: View {
 
     private func on(_ id: String) -> Bool { !hidden.split(separator: ",").contains(Substring(id)) }
 
+    @AppStorage("userName") private var userName = ""
+    @State private var now = Date()
+    @State private var path = NavigationPath()
+    @Environment(\.scenePhase) private var scenePhase
+
     private var greeting: String {
-        let h = Calendar.current.component(.hour, from: Date())
-        return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
+        let h = Calendar.current.component(.hour, from: now)
+        let g = h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
+        let n = userName.trimmingCharacters(in: .whitespaces)
+        return n.isEmpty ? g : "\(g), \(n)"
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if on("moods") { moodChips.homeRow(top: 4, bottom: 6) }
 
@@ -189,12 +260,12 @@ struct HomeView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(Theme.bg)
+            .pulseBackground()
             .navigationTitle(greeting)
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    Button { tap(); router.focusSearch = true; router.tab = 2 } label: { Image(systemName: "magnifyingglass") }
+                    Button { tap(); router.focusSearch = true; router.tab = TabRouter.search } label: { Image(systemName: "magnifyingglass") }
                         .accessibilityLabel("Search")
                     Button { showList = true } label: { Image(systemName: "list.bullet.rectangle") }
                         .accessibilityLabel("Search a list")
@@ -213,9 +284,11 @@ struct HomeView: View {
                 await loadAll()
             }
             .refreshable { mixesLoaded = false; await loadAll() }
-            .onAppear { recents = RecentPages.all() }
+            .onAppear { recents = RecentPages.all(); now = Date() }
+            .onChange(of: scenePhase) { _, p in if p == .active { now = Date() } }
             .miniPlayerClearance()
         }
+        .environment(\.navPath, $path)
     }
 
     // MARK: - sections
@@ -316,15 +389,15 @@ struct HomeView: View {
     private var jumpGrid: some View {
         let pages = Array(recents.prefix(4))
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-            NavigationLink(value: LibSource.likes) {
+            PushLink(value: LibSource.likes) {
                 JumpTile(title: "Liked songs") { SymbolArt(symbol: "heart.fill", colors: [Theme.accent, .purple]) }
             }
-            NavigationLink(value: LibSource.downloads) {
+            PushLink(value: LibSource.downloads) {
                 JumpTile(title: "Downloads") { SymbolArt(symbol: "arrow.down.circle.fill", colors: [.teal, .blue]) }
             }
             ForEach(pages) { c in
-                NavigationLink(value: c) {
-                    JumpTile(title: c.title) { RemoteSquare(url: c.url) }
+                PushLink(value: c) {
+                    JumpTile(title: c.title) { RemoteSquare(url: c.url, px: 180) }
                 }
                 .contextMenu {
                     Button { Task { await playCollection(c, engine: engine, player: player) } } label: { Label("Play", systemImage: "play.fill") }
@@ -332,7 +405,7 @@ struct HomeView: View {
                 }
             }
             if pages.count < 4 {
-                NavigationLink(value: LibSource.history) {
+                PushLink(value: LibSource.history) {
                     JumpTile(title: "History") { SymbolArt(symbol: "clock.fill", colors: [.indigo, .black]) }
                 }
             }

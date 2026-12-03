@@ -22,7 +22,9 @@ struct AnalyticsView: View {
                     content(plays)
                 }
             }
-            .background(Theme.bg)
+            .scrollIndicators(.hidden)
+            .miniPlayerClearance()
+            .pulseBackground()
             .navigationTitle("Analytics")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { SettingsButton() } }
         }
@@ -104,7 +106,7 @@ struct AnalyticsView: View {
                 .frame(height: 150, alignment: .bottom)
             }
             .padding(16)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frostedCard(radius: 22)
 
             hourCard(plays)
 
@@ -113,7 +115,8 @@ struct AnalyticsView: View {
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
-        .padding(.bottom, 140)
+        .padding(.bottom, 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// A Wrapped-style summary card you can share as text.
@@ -129,16 +132,19 @@ struct AnalyticsView: View {
             ShareLink(item: text) {
                 Label("Share", systemImage: "square.and.arrow.up").font(.footnote.weight(.bold))
                     .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(Color.white.opacity(0.22), in: Capsule())
+                    .glassCapsule(interactive: true)
             }
+            .buttonStyle(.plain)
         }
         .foregroundStyle(Color.white)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(20)
         .background(
-            LinearGradient(colors: [Theme.accent, Color(hex: "#7c5cff")], startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+            LinearGradient(colors: [Theme.accent.opacity(0.95), Theme.accent.opacity(0.55), Color(hex: "#0b3d4a")], startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 26, style: .continuous)
         )
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
+        .shadow(color: Theme.accent.opacity(0.25), radius: 20, y: 10)
     }
 
     /// Minutes listened in each hour of the day.
@@ -180,7 +186,7 @@ struct AnalyticsView: View {
             }
         }
         .padding(16)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .frostedCard(radius: 22)
     }
 
     private func tile(_ title: String, _ value: String) -> some View {
@@ -190,7 +196,7 @@ struct AnalyticsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .frostedCard(radius: 18)
     }
 
     private func ranking(_ title: String, _ rows: [Stat]) -> some View {
@@ -212,5 +218,7 @@ struct AnalyticsView: View {
                 }
             }
         }
+        .padding(16)
+        .frostedCard(radius: 22)
     }
 }

@@ -17,6 +17,8 @@ struct SettingsView: View {
     @AppStorage("quality") private var quality = "high"
     @AppStorage("dlQuality") private var dlQuality = "high"
     @AppStorage("smartDl") private var smartDl = false
+    @AppStorage("autoDl") private var autoDl = false
+    @AppStorage("userName") private var userName = ""
     @AppStorage("playbackMode") private var playbackMode = "auto"
     @AppStorage("global") private var global = true
     @AppStorage("country") private var country = "auto"
@@ -65,6 +67,16 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    TextField("Your name", text: $userName)
+                        .textContentType(.givenName)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("Profile")
+                } footer: {
+                    Text("Home greets you by name.")
+                }
+
+                Section {
                     Toggle("Keep playing similar songs", isOn: $player.autoplay)
                     Toggle("Dynamic queue", isOn: $dynamicQueue)
                     Toggle("Skip non-music parts", isOn: $sponsorBlock)
@@ -95,12 +107,13 @@ struct SettingsView: View {
                         Text("High").tag("high")
                         Text("Data saver").tag("low")
                     }
+                    Toggle("Download songs I play", isOn: $autoDl)
                     Toggle("Smart downloads", isOn: $smartDl)
                     LabeledContent("Saved songs", value: "\(player.downloads.tracks.count)")
                 } header: {
                     Text("Downloads")
                 } footer: {
-                    Text("Smart downloads saves a song for offline listening as soon as you like it. Download quality applies to new downloads and to Save to Files; songs already saved keep their quality.")
+                    Text("Download songs I play saves every song you listen to for offline listening (after it has played for a while). Smart downloads saves a song as soon as you like it. Download quality applies to new downloads and to Save to Files; songs already saved keep their quality.")
                 }
 
                 Section {
@@ -217,7 +230,7 @@ struct SettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Theme.bg)
+            .pulseBackground()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("Done") { dismiss() } } }

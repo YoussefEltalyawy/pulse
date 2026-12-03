@@ -107,7 +107,7 @@ struct LFMAlbumShelf: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(albums, id: \.self) { a in
-                            NavigationLink(value: a) { LFMAlbumCard(album: a) }.buttonStyle(.plain)
+                            PushLink(value: a) { LFMAlbumCard(album: a) }
                         }
                     }
                     .padding(.horizontal, 20)
@@ -128,7 +128,7 @@ struct LFMArtistShelf: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(artists, id: \.self) { a in
-                            NavigationLink(value: a) { LFMArtistCard(artist: a) }.buttonStyle(.plain)
+                            PushLink(value: a) { LFMArtistCard(artist: a) }
                         }
                     }
                     .padding(.horizontal, 20)
@@ -273,7 +273,7 @@ struct LastFMListScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .pulseBackground()
         .navigationBarTitleDisplayMode(.inline)
         .miniPlayerClearance()
         .task { await load() }
@@ -322,7 +322,7 @@ struct LastFMAlbumScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .pulseBackground()
         .navigationBarTitleDisplayMode(.inline)
         .miniPlayerClearance()
         .task { await load() }
@@ -395,7 +395,7 @@ struct LastFMArtistScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .pulseBackground()
         .navigationBarTitleDisplayMode(.inline)
         .miniPlayerClearance()
         .task { await load() }

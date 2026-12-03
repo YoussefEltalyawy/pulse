@@ -5,7 +5,9 @@ import SwiftUI
 @Observable
 final class Downloads {
     private(set) var tracks: [Track] = []
+    private(set) var arts: Set<String> = []                       // songs whose cover is saved next to the audio
     private let dir: URL
+    static weak var current: Downloads?
 
     init() {
         let base = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)) ?? FileManager.default.temporaryDirectory
@@ -16,6 +18,8 @@ final class Downloads {
         try? d.setResourceValues(rv)
         dir = d
         reload()
+        Downloads.current = self
+        Task { for t in tracks where !arts.contains(t.id) { await fetchArt(t) } }     // covers for songs saved before this
     }
 
     func url(for id: String) -> URL? {
@@ -23,6 +27,17 @@ final class Downloads {
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
     func has(_ id: String) -> Bool { url(for: id) != nil }
+
+    /// The saved cover, so downloaded songs show their artwork offline.
+    func artURL(for id: String) -> URL? { arts.contains(id) ? dir.appendingPathComponent("\(id).jpg") : nil }
+
+    func fetchArt(_ t: Track) async {
+        guard !arts.contains(t.id), let u = t.thumbnail else { return }
+        guard let (d, r) = try? await URLSession.shared.data(from: resized(u, 600)),
+              (r as? HTTPURLResponse)?.statusCode == 200, UIImage(data: d) != nil else { return }
+        guard (try? d.write(to: dir.appendingPathComponent("\(t.id).jpg"), options: .atomic)) != nil else { return }
+        arts.insert(t.id)
+    }
 
     /// Moves a finished download into place.
     func adopt(_ tmp: URL, track: Track) throws {
@@ -32,11 +47,14 @@ final class Downloads {
         try JSONEncoder().encode(track).write(to: dir.appendingPathComponent("\(track.id).json"), options: .atomic)
         tracks.removeAll { $0.id == track.id }
         tracks.insert(track, at: 0)
+        Task { await fetchArt(track) }
     }
 
     func remove(_ t: Track) {
         try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(t.id).m4a"))
         try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(t.id).json"))
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(t.id).jpg"))
+        arts.remove(t.id)
         tracks.removeAll { $0.id == t.id }
     }
 
@@ -49,5 +67,6 @@ final class Downloads {
             found.append((date, t))
         }
         tracks = found.sorted { $0.0 > $1.0 }.map { $0.1 }
+        arts = Set(files.filter { $0.pathExtension == "jpg" }.map { $0.deletingPathExtension().lastPathComponent })
     }
 }

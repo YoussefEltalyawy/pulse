@@ -55,7 +55,7 @@ struct MixView: View {
                 .padding(.vertical, 8)
                 .padding(.bottom, 140)
             }
-            .background(Theme.bg)
+            .pulseBackground()
             .navigationTitle("Mix")
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
@@ -158,7 +158,7 @@ struct MixView: View {
                 HStack(spacing: 14) {
                     HStack(spacing: -14) {
                         ForEach(Array(faces.enumerated()), id: \.offset) { _, t in
-                            Cover(track: t, radius: 25).frame(width: 50, height: 50)
+                            Cover(track: t, radius: 25, px: 150).frame(width: 50, height: 50)
                                 .overlay(Circle().strokeBorder(Theme.surface, lineWidth: 2))
                         }
                         Image(systemName: "plus").font(.title3.weight(.bold)).foregroundStyle(Theme.accent)
@@ -268,8 +268,8 @@ struct GenreCard: View {
                     LinearGradient(colors: [nameColor(name, brightness: 0.7), nameColor(name + "·", brightness: 0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
                     if let songs = data?.songs, !songs.isEmpty {
                         ZStack(alignment: .topLeading) {
-                            Cover(track: songs[0], radius: 8).frame(width: 52, height: 52)
-                            if songs.count > 1 { Cover(track: songs[1], radius: 8).frame(width: 52, height: 52).offset(x: 30, y: 10) }
+                            Cover(track: songs[0], radius: 8, px: 150).frame(width: 52, height: 52)
+                            if songs.count > 1 { Cover(track: songs[1], radius: 8, px: 150).frame(width: 52, height: 52).offset(x: 30, y: 10) }
                         }
                         .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -329,7 +329,7 @@ struct GenreScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .pulseBackground()
         .miniPlayerClearance()
         .navigationTitle(name)
         .toolbar {
@@ -368,7 +368,7 @@ struct StationBuilder: View {
                                 ForEach(chosen) { c in
                                     Button { tap(); chosen.removeAll { $0.id == c.id } } label: {
                                         HStack(spacing: 6) {
-                                            Text(c.title).font(.subheadline.weight(.semibold))
+                                            Text(c.title).font(.ar(c.title, .subheadline, .semibold))
                                             Image(systemName: "xmark").font(.caption2.weight(.bold))
                                         }
                                         .padding(.horizontal, 12).padding(.vertical, 7)
@@ -388,7 +388,7 @@ struct StationBuilder: View {
                             if on { chosen.removeAll { $0.id == c.id } } else if chosen.count < 5 { chosen.append(c) } else { player.notify("Up to 5 artists") }
                         } label: {
                             HStack(spacing: 12) {
-                                RemoteSquare(url: c.url).frame(width: 44, height: 44).clipShape(Circle())
+                                RemoteSquare(url: c.url, px: 150).frame(width: 44, height: 44).clipShape(Circle())
                                 Text(c.title).foregroundStyle(Color.primary)
                                 Spacer()
                                 Image(systemName: on ? "checkmark.circle.fill" : "plus.circle").foregroundStyle(on ? Theme.accent : Theme.muted).font(.title3)

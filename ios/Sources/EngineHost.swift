@@ -84,13 +84,55 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKURLSchemeHandle
         let binary = (o["binary"] as? Bool) ?? false
         Task {
             do {
-                let r = try await v4Request(url: url, method: method, headers: headers, body: body)
+                let r = try await Self.pooled(url) ? pooledRequest(url: url, method: method, headers: headers, body: body)
+                                                   : v4Request(url: url, method: method, headers: headers, body: body)
                 let text = binary ? r.body.base64EncodedString() : String(decoding: r.body, as: UTF8.self)
                 replyHandler(["status": r.status, "headers": r.headers, "data": text], nil)
             } catch {
                 replyHandler(nil, error.localizedDescription)
             }
         }
+    }
+}
+
+extension Bridge {
+    /// Search, browse and suggestions don't need the fresh IPv4 connection that stream addresses do, so they reuse one
+    /// kept-alive, compressed connection: far faster than a new TLS handshake and an uncompressed reply per request.
+    nonisolated static func pooled(_ url: URL) -> Bool {
+        guard url.host == "music.youtube.com" else { return false }
+        let p = url.path
+        return p.hasPrefix("/youtubei/v1/") && !p.contains("/player") && !p.contains("/reel")
+    }
+
+    nonisolated static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpCookieStorage = nil
+        c.httpShouldSetCookies = false
+        c.urlCache = nil
+        c.httpMaximumConnectionsPerHost = 6
+        c.timeoutIntervalForRequest = 20
+        return URLSession(configuration: c)
+    }()
+}
+
+/// One request over the shared connection; falls back to the IPv4 client if it fails.
+func pooledRequest(url: URL, method: String, headers: [String: String], body: Data?) async throws -> V4Response {
+    var req = URLRequest(url: url)
+    req.httpMethod = method
+    for (k, v) in headers where k.lowercased() != "accept-encoding" && k.lowercased() != "connection" { req.setValue(v, forHTTPHeaderField: k) }
+    req.httpBody = body
+    do {
+        let (data, resp) = try await Bridge.session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        var head: [String: String] = [:]
+        for (k, v) in http.allHeaderFields {
+            let key = String(describing: k).lowercased()
+            if key == "content-encoding" || key == "content-length" || key == "transfer-encoding" { continue }
+            head[key] = String(describing: v)
+        }
+        return V4Response(status: http.statusCode, headers: head, body: data)
+    } catch {
+        return try await v4Request(url: url, method: method, headers: headers, body: body)
     }
 }
 
@@ -105,6 +147,8 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     private var loaded = false
     private var loadError: Error?
     private var waiters: [CheckedContinuation<Void, Error>] = []
+    private var hostOK = false
+    private var reloading: Task<Void, Never>?
 
     override init() {
         let cfg = WKWebViewConfiguration()
@@ -118,6 +162,10 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Task { @MainActor in                           // warm up the YouTube session so the first search is quick
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            _ = try? await self.get("/api/suggest?q=music", as: [String].self)
+        }
         loaded = true
         waiters.forEach { $0.resume() }
         waiters = []
@@ -136,8 +184,37 @@ final class EngineHost: NSObject, WKNavigationDelegate {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in waiters.append(c) }
     }
 
-    private func call(_ body: String, _ args: [String: Any]) async throws -> Data {
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { Task { await reload() } }
+
+    /// Loads the engine page again (after iOS ended the web view's process, or when the engine script is missing).
+    private func reload() async {
+        if let r = reloading { await r.value; return }
+        let job = Task { @MainActor in
+            loaded = false
+            loadError = nil
+            hostOK = false
+            if let u = URL(string: "app://host/host.html") { webView.load(URLRequest(url: u)) }
+            try? await waitLoaded()
+        }
+        reloading = job
+        await job.value
+        reloading = nil
+    }
+
+    /// True once the engine script has defined window.host (it can be missing for a moment after a load).
+    private func hostReady() async -> Bool {
+        if hostOK { return true }
+        for _ in 0..<40 {
+            if let r = try? await webView.callAsyncJavaScript("return typeof window.host", arguments: [:], in: nil, contentWorld: .page),
+               (r as? String) == "object" { hostOK = true; return true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return false
+    }
+
+    private func call(_ body: String, _ args: [String: Any], retried: Bool = false) async throws -> Data {
         try await waitLoaded()
+        if !(await hostReady()) && !retried { await reload(); return try await call(body, args, retried: true) }
         do {
             let r = try await webView.callAsyncJavaScript(body, arguments: args, in: nil, contentWorld: .page)
             guard let s = r as? String else { throw URLError(.cannotParseResponse) }
@@ -146,6 +223,10 @@ final class EngineHost: NSObject, WKNavigationDelegate {
         } catch {
             let ns = error as NSError
             let msg = (ns.userInfo["WKJavaScriptExceptionMessage"] as? String) ?? error.localizedDescription
+            if !retried && (msg.contains("window.host") || ns.code == WKError.webContentProcessTerminated.rawValue) {
+                await reload()
+                return try await call(body, args, retried: true)
+            }
             status = "Engine error: " + String(msg.prefix(160))
             throw NSError(domain: "engine", code: 1, userInfo: [NSLocalizedDescriptionKey: msg])
         }
