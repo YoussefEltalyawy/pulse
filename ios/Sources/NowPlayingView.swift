@@ -173,7 +173,7 @@ struct NowPlayingView: View {
 
     private func pageButton(_ p: Int, _ symbol: String, _ label: String) -> some View {
         Button { tap(); page = page == p ? 0 : p } label: {
-            Image(systemName: page == p ? symbol + ".fill" : symbol)
+            Image(systemName: page == p && symbol != "list.bullet" ? symbol + ".fill" : symbol)
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(page == p ? Color.black : Color.white.opacity(0.8))
                 .frame(width: 44, height: 44)
@@ -377,25 +377,47 @@ struct LyricsView: View {
 struct QueueView: View {
     @Environment(PlayerModel.self) private var player
 
-    var body: some View {
-        List {
-            ForEach(Array(player.queue.enumerated()), id: \.element.id) { i, t in
-                TrackRow(track: t, playing: i == player.index)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .onTapGesture { tap(); player.jump(to: i) }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        if i != player.index {
-                            Button(role: .destructive) { tap(.medium); player.removeFromQueue(at: i) } label: { Label("Remove", systemImage: "trash") }
-                        }
-                    }
-                    .contextMenu {
-                        if i > 0 { Button { player.moveQueueItem(from: i, to: i - 1) } label: { Label("Move up", systemImage: "arrow.up") } }
-                        if i < player.queue.count - 1 { Button { player.moveQueueItem(from: i, to: i + 1) } label: { Label("Move down", systemImage: "arrow.down") } }
-                        if i != player.index { Button { player.moveQueueItem(from: i, to: player.index + 1) } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") } }
-                    }
+    private func row(_ i: Int) -> some View {
+        TrackRow(track: player.queue[i], playing: i == player.index)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .onTapGesture { tap(); player.jump(to: i) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                if i != player.index {
+                    Button(role: .destructive) { tap(.medium); player.removeFromQueue(at: i) } label: { Label("Remove", systemImage: "trash") }
+                }
             }
-            .onMove { player.moveInQueue(from: $0, to: $1) }
+            .contextMenu {
+                if i > player.index + 1 { Button { player.moveQueueItem(from: i, to: i - 1) } label: { Label("Move up", systemImage: "arrow.up") } }
+                if i < player.queue.count - 1 { Button { player.moveQueueItem(from: i, to: i + 1) } label: { Label("Move down", systemImage: "arrow.down") } }
+                if i != player.index { Button { player.moveQueueItem(from: i, to: player.index + 1) } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") } }
+            }
+    }
+
+    var body: some View {
+        let manual = player.manualCount
+        let manualStart = player.index + 1
+        let restStart = manualStart + manual
+        let manualRows = manual > 0 ? Array(manualStart..<restStart) : []
+        let restRows = restStart < player.queue.count ? Array(restStart..<player.queue.count) : []
+        return List {
+            if player.queue.indices.contains(player.index) {
+                Section("Now playing") {
+                    row(player.index)
+                }
+            }
+            if !manualRows.isEmpty {
+                Section("Next in queue") {
+                    ForEach(manualRows, id: \.self) { row($0) }
+                        .onMove { player.moveQueueSection(start: manualStart, count: manual, from: $0, to: $1) }
+                }
+            }
+            if !restRows.isEmpty {
+                Section("Next up") {
+                    ForEach(restRows, id: \.self) { row($0) }
+                        .onMove { player.moveQueueSection(start: restStart, count: restRows.count, from: $0, to: $1) }
+                }
+            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)

@@ -53,12 +53,14 @@ struct TrackMenuItems: View {
             }
             Button { player.requestPlaylist(for: t) } label: { Label("New playlist…", systemImage: "plus") }
         } label: { Label("Add to playlist", systemImage: "music.note.list") }
-        if player.downloads.has(t.id) {
+        if player.dlProgress[t.id] != nil {
+            Button(role: .destructive) { player.cancelDownload(t) } label: { Label("Stop download", systemImage: "xmark.circle") }
+        } else if player.downloads.has(t.id) {
             Button(role: .destructive) { player.removeDownload(t) } label: { Label("Remove download", systemImage: "trash") }
-        } else {
+        } else if !t.isLocalFile {
             Button { player.saveOffline(t) } label: { Label("Download", systemImage: "arrow.down.circle") }
         }
-        Button { player.saveToFiles(t) } label: { Label("Save to Files…", systemImage: "square.and.arrow.up") }
+        if !t.isLocalFile { Button { player.saveToFiles(t) } label: { Label("Save to Files…", systemImage: "square.and.arrow.up") } }
     }
 }
 

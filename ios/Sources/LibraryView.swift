@@ -5,12 +5,14 @@ enum LibSource: Hashable {
     case likes
     case history
     case downloads
+    case localFiles
     case playlist(UUID)
 }
 
 struct LibraryView: View {
     @Environment(PlayerModel.self) private var player
     @State private var picking = false
+    @State private var importingAudio = false
     @State private var showSettings = false
     @State private var showList = false
     @State private var showSpotify = false
@@ -55,6 +57,10 @@ struct LibraryView: View {
                 }
                 NavigationLink(value: LibSource.downloads) {
                     entry("arrow.down.circle.fill", "Downloads", songsLabel(player.downloads.tracks.count))
+                }
+                .listRowBackground(Color.clear)
+                NavigationLink(value: LibSource.localFiles) {
+                    entry("folder.fill", "Local files", songsLabel(LocalMusic.shared.tracks.count))
                 }
                 .listRowBackground(Color.clear)
                 NavigationLink(value: LibSource.history) {
@@ -109,11 +115,23 @@ struct LibraryView: View {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     SettingsButton()
                     Menu {
+                        Button { importingAudio = true } label: { Label("Import local audio", systemImage: "folder.badge.plus") }
                         Button { picking = true } label: { Label("Import backup", systemImage: "square.and.arrow.down") }
                         Button { exportBackup() } label: { Label("Back up to a file", systemImage: "square.and.arrow.up") }
                         Button { showSpotify = true } label: { Label("Import from Spotify", systemImage: "music.note.list") }
                         Button { showList = true } label: { Label("Search a list", systemImage: "list.bullet.rectangle") }
                     } label: { Image(systemName: "ellipsis.circle") }
+                }
+            }
+            .fileImporter(isPresented: $importingAudio, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
+                switch result {
+                case .success(let urls):
+                    Task {
+                        let count = await LocalMusic.shared.importFiles(urls)
+                        player.notify(count == 0 ? "No audio files were imported" : "Imported \(count) audio file\(count == 1 ? "" : "s")")
+                    }
+                case .failure(let e):
+                    player.notify("Couldn't import audio: " + e.localizedDescription)
                 }
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.json]) { result in
@@ -187,6 +205,7 @@ struct TrackListScreen: View {
         case .likes: return "Liked songs"
         case .history: return "History"
         case .downloads: return "Downloads"
+        case .localFiles: return "Local files"
         case .playlist(let id): return player.lib.playlist(id)?.name ?? "Playlist"
         }
     }
@@ -195,6 +214,7 @@ struct TrackListScreen: View {
         case .likes: return player.lib.likes
         case .history: return player.lib.history
         case .downloads: return player.downloads.tracks
+        case .localFiles: return LocalMusic.shared.tracks
         case .playlist(let id): return player.lib.playlist(id)?.tracks ?? []
         }
     }
@@ -203,7 +223,7 @@ struct TrackListScreen: View {
         let list = tracks
         List {
             if list.isEmpty {
-                Text(source == .likes ? "Swipe a song right to like it." : source == .history ? "Songs you play show up here." : source == .downloads ? "Long-press a song and choose Download." : "Long-press a song and choose Add to playlist.")
+                Text(source == .likes ? "Swipe a song right to like it." : source == .history ? "Songs you play show up here." : source == .downloads ? "Long-press a song and choose Download." : source == .localFiles ? "Import audio from the Library menu to play files stored on this iPhone." : "Long-press a song and choose Add to playlist.")
                     .foregroundStyle(Theme.muted)
                     .listRowBackground(Color.clear)
             } else {
@@ -225,6 +245,24 @@ struct TrackListScreen: View {
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 20)
                     .homeRow(top: 8, bottom: 14)
+                }
+                if source == .downloads {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "internaldrive.fill").font(.title3).foregroundStyle(Theme.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Storage used").font(.body.weight(.semibold))
+                                Text("\(list.count) downloaded song\(list.count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(Theme.muted)
+                            }
+                            Spacer()
+                            Text(bytes(player.downloads.totalBytes)).font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .padding(14)
+                    .frostedCard(radius: 18)
+                    .padding(.horizontal, 16)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
                 SongList(tracks: list, onRemove: removeAction)
             }
@@ -260,11 +298,16 @@ struct TrackListScreen: View {
         }
     }
 
+    private func bytes(_ n: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+    }
+
     private var removeAction: ((Track) -> Void)? {
         switch source {
         case .playlist(let id): return { t in player.lib.remove(t, from: id) }
         case .likes: return { t in player.lib.toggleLike(t) }
         case .downloads: return { t in player.removeDownload(t) }
+        case .localFiles: return { t in LocalMusic.shared.remove(t) }
         case .history: return nil
         }
     }

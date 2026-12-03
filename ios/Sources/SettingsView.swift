@@ -14,6 +14,7 @@ struct SettingsView: View {
     @AppStorage("accent") private var accentHex = "#00c7d9"          // a colour, or "art" to follow the cover
     @AppStorage("sponsorBlock") private var sponsorBlock = false
     @AppStorage("dynamic") private var dynamicQueue = true
+    @AppStorage("ytVideos") private var ytVideos = true
     @AppStorage("quality") private var quality = "high"
     @AppStorage("dlQuality") private var dlQuality = "high"
     @AppStorage("smartDl") private var smartDl = false
@@ -80,10 +81,11 @@ struct SettingsView: View {
                     Toggle("Keep playing similar songs", isOn: $player.autoplay)
                     Toggle("Dynamic queue", isOn: $dynamicQueue)
                     Toggle("Skip non-music parts", isOn: $sponsorBlock)
+                    Toggle("Include YouTube videos in search", isOn: $ytVideos)
                 } header: {
                     Text("Playback")
                 } footer: {
-                    Text("Similar songs are added when your queue is about to end. Dynamic queue stops lining up an artist you keep skipping. Skipping uses SponsorBlock to jump over intros, outros and talking in music videos.")
+                    Text("Similar songs are added when your queue is about to end. Dynamic queue stops lining up an artist you keep skipping. Skipping uses SponsorBlock to jump over intros, outros and talking in music videos. YouTube videos help with niche songs that are not on YouTube Music.")
                 }
 
                 Section {
@@ -110,6 +112,7 @@ struct SettingsView: View {
                     Toggle("Download songs I play", isOn: $autoDl)
                     Toggle("Smart downloads", isOn: $smartDl)
                     LabeledContent("Saved songs", value: "\(player.downloads.tracks.count)")
+                    LabeledContent("Storage used", value: ByteCountFormatter.string(fromByteCount: player.downloads.totalBytes, countStyle: .file))
                 } header: {
                     Text("Downloads")
                 } footer: {

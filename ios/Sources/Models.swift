@@ -81,6 +81,7 @@ struct Cover: View {
 /// A Google-hosted cover at the given size (other addresses are left alone).
 func resized(_ u: URL, _ px: Int) -> URL {
     let s = u.absoluteString
+    if u.host?.contains("ytimg.com") == true { return sizedURL(s, px) ?? u }
     guard s.range(of: "=w\\d+-h\\d+", options: .regularExpression) != nil else { return u }
     return sizedURL(s, px) ?? u
 }

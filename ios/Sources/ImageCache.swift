@@ -29,7 +29,10 @@ final class ImageCache: @unchecked Sendable {
         if let running = lock.withLock({ inFlight[url] }) { return await running.value }
         let session = self.session
         let job = Task.detached(priority: .userInitiated) { () -> UIImage? in
-            guard let (data, _) = try? await session.data(from: url) else { return nil }
+            let data: Data?
+            if url.isFileURL { data = try? Data(contentsOf: url) }
+            else { data = (try? await session.data(from: url))?.0 }
+            guard let data else { return nil }
             return Self.decode(data, maxPixels: maxPixels)
         }
         lock.withLock { inFlight[url] = job }

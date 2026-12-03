@@ -301,8 +301,16 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     }
 
     func search(_ q: String) async throws -> [Track] {
+        let songs = try await search(q, filter: "songs")
+        guard UserDefaults.standard.object(forKey: "ytVideos") == nil || UserDefaults.standard.bool(forKey: "ytVideos") else { return songs }
+        guard let videos = try? await search(q, filter: "videos") else { return songs }
+        var seen = Set(songs.map { $0.id })
+        return songs + videos.filter { seen.insert($0.id).inserted }
+    }
+
+    private func search(_ q: String, filter: String) async throws -> [Track] {
         let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
-        let data = try await call("return await window.host.api(p)", ["p": withLoc("/api/search?q=\(enc)&filter=songs&limit=20")])
+        let data = try await call("return await window.host.api(p)", ["p": withLoc("/api/search?q=\(enc)&filter=\(filter)&limit=20")])
         return try JSONDecoder().decode([RawTrack].self, from: data).compactMap { Track($0) }
     }
 

@@ -6,6 +6,7 @@ import SwiftUI
 final class Downloads {
     private(set) var tracks: [Track] = []
     private(set) var arts: Set<String> = []                       // songs whose cover is saved next to the audio
+    private(set) var totalBytes: Int64 = 0
     private let dir: URL
     static weak var current: Downloads?
 
@@ -47,6 +48,7 @@ final class Downloads {
         try JSONEncoder().encode(track).write(to: dir.appendingPathComponent("\(track.id).json"), options: .atomic)
         tracks.removeAll { $0.id == track.id }
         tracks.insert(track, at: 0)
+        updateTotalBytes()
         Task { await fetchArt(track) }
     }
 
@@ -56,6 +58,19 @@ final class Downloads {
         try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(t.id).jpg"))
         arts.remove(t.id)
         tracks.removeAll { $0.id == t.id }
+        updateTotalBytes()
+    }
+
+    func size(for id: String) -> Int64 {
+        let file = dir.appendingPathComponent("\(id).m4a")
+        return Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    }
+
+    private func updateTotalBytes() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        totalBytes = files.filter { $0.pathExtension == "m4a" }.reduce(0) { total, file in
+            total + Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
     }
 
     private func reload() {
@@ -68,5 +83,6 @@ final class Downloads {
         }
         tracks = found.sorted { $0.0 > $1.0 }.map { $0.1 }
         arts = Set(files.filter { $0.pathExtension == "jpg" }.map { $0.deletingPathExtension().lastPathComponent })
+        updateTotalBytes()
     }
 }
