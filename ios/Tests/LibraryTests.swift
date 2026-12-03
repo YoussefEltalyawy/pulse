@@ -78,6 +78,25 @@ struct LibraryTests {
         lib.clearPlays()
         #expect(lib.plays.isEmpty)
     }
+
+    @Test func frequentPlaylistsUseListeningHistoryAndPersistedOpens() {
+        let (lib, file) = makeLibrary()
+        let first = song("aaaaaaaaaaa")
+        let second = song("bbbbbbbbbbb")
+        let older = lib.newPlaylist("Older", with: first)
+        let newer = lib.newPlaylist("Newer", with: second)
+
+        #expect(lib.frequentPlaylists(limit: 3).isEmpty)
+        lib.recordPlay(first, seconds: 120)
+        lib.recordPlay(first, seconds: 90)
+        #expect(lib.frequentPlaylists(limit: 1).first?.id == older.id)
+
+        lib.markPlaylistUsed(newer.id)
+        #expect(lib.frequentPlaylists(limit: 1).first?.id == newer.id)
+
+        let reopened = Library(file: file)
+        #expect(reopened.frequentPlaylists(limit: 1).first?.id == newer.id)
+    }
 }
 
 @MainActor

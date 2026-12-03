@@ -255,6 +255,9 @@ struct TrackListScreen: View {
                 ToolbarItem(placement: .navigationBarLeading) { Button("Clear") { player.lib.clearHistory() } }
             }
         }
+        .onAppear {
+            if case .playlist(let id) = source { player.lib.markPlaylistUsed(id) }
+        }
     }
 
     private var removeAction: ((Track) -> Void)? {

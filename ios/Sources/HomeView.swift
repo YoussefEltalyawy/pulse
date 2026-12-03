@@ -385,15 +385,30 @@ struct HomeView: View {
         .padding(.horizontal, 20)
     }
 
-    /// Six tiles: Liked songs, Downloads, then the albums and playlists you opened lately (or History).
+    /// Liked songs, Downloads and History, plus your most-used playlists and recent album/playlist pages.
     private var jumpGrid: some View {
-        let pages = Array(recents.prefix(4))
+        let playlists = player.lib.frequentPlaylists(limit: 3)
+        let pages = Array(recents.prefix(max(0, 3 - playlists.count)))
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
             PushLink(value: LibSource.likes) {
                 JumpTile(title: "Liked songs") { SymbolArt(symbol: "heart.fill", colors: [Theme.accent, .purple]) }
             }
             PushLink(value: LibSource.downloads) {
                 JumpTile(title: "Downloads") { SymbolArt(symbol: "arrow.down.circle.fill", colors: [.teal, .blue]) }
+            }
+            PushLink(value: LibSource.history) {
+                JumpTile(title: "History") { SymbolArt(symbol: "clock.fill", colors: [.indigo, .black]) }
+            }
+            ForEach(playlists) { p in
+                PushLink(value: LibSource.playlist(p.id)) {
+                    JumpTile(title: p.name) { PlaylistArt(tracks: p.tracks, px: 180) }
+                }
+                .contextMenu {
+                    Button { playPlaylist(p) } label: { Label("Play", systemImage: "play.fill") }
+                        .disabled(p.tracks.isEmpty)
+                    Button { playPlaylist(p, shuffle: true) } label: { Label("Shuffle", systemImage: "shuffle") }
+                        .disabled(p.tracks.isEmpty)
+                }
             }
             ForEach(pages) { c in
                 PushLink(value: c) {
@@ -404,14 +419,16 @@ struct HomeView: View {
                     Button { Task { await playCollection(c, engine: engine, player: player, shuffle: true) } } label: { Label("Shuffle", systemImage: "shuffle") }
                 }
             }
-            if pages.count < 4 {
-                PushLink(value: LibSource.history) {
-                    JumpTile(title: "History") { SymbolArt(symbol: "clock.fill", colors: [.indigo, .black]) }
-                }
-            }
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 20)
+    }
+
+    private func playPlaylist(_ p: Playlist, shuffle: Bool = false) {
+        guard !p.tracks.isEmpty else { return }
+        player.lib.markPlaylistUsed(p.id)
+        let list = shuffle ? p.tracks.shuffled() : p.tracks
+        player.play(list[0], in: list)
     }
 
     // MARK: - loading
