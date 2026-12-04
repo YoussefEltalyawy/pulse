@@ -236,7 +236,7 @@ struct TrackListScreen: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
-                SongList(tracks: list, onRemove: removeAction)
+                SongList(tracks: list, onRemove: removeAction, onMove: moveAction)
             }
         }
         .listStyle(.plain)
@@ -248,6 +248,7 @@ struct TrackListScreen: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if !list.isEmpty {
+                    if case .playlist = source { EditButton() }
                     Button { tap(); player.play(list[0], in: list) } label: { Label("Play all", systemImage: "play.fill") }
                     Menu {
                         Button { player.addToQueue(list) } label: { Label("Add all to queue", systemImage: "text.append") }
@@ -272,6 +273,11 @@ struct TrackListScreen: View {
 
     private func bytes(_ n: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+    }
+
+    private var moveAction: ((IndexSet, Int) -> Void)? {
+        guard case .playlist(let id) = source else { return nil }
+        return { offsets, destination in player.lib.movePlaylistTracks(id, from: offsets, to: destination) }
     }
 
     private var removeAction: ((Track) -> Void)? {

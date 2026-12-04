@@ -159,6 +159,13 @@ final class Library {
     func deletePlaylist(_ id: UUID) { playlists.removeAll { $0.id == id }; save() }
     func playlist(_ id: UUID) -> Playlist? { playlists.first { $0.id == id } }
 
+    /// Keeps a manual playlist order when songs are dragged in edit mode.
+    func movePlaylistTracks(_ id: UUID, from offsets: IndexSet, to destination: Int) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].tracks.move(fromOffsets: offsets, toOffset: destination)
+        save()
+    }
+
     /// Counts opening or playing a playlist, so Home can surface the ones used most.
     func markPlaylistUsed(_ id: UUID) {
         playlistUses[id.uuidString, default: 0] += 1

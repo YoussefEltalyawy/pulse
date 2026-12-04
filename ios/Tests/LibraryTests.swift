@@ -62,6 +62,19 @@ struct LibraryTests {
         #expect(lib.playlist(p.id) == nil)
     }
 
+    @Test func playlistSongsCanBeReorderedAndPersist() throws {
+        let (lib, file) = makeLibrary()
+        let p = lib.newPlaylist("Road trip", with: song("aaaaaaaaaaa", "One"))
+        #expect(lib.add(song("bbbbbbbbbbb", "Two"), to: p.id))
+        #expect(lib.add(song("ccccccccccc", "Three"), to: p.id))
+
+        lib.movePlaylistTracks(p.id, from: IndexSet(integer: 2), to: 0)
+        #expect(lib.playlist(p.id)?.tracks.map(\.title) == ["Three", "One", "Two"])
+
+        let reopened = Library(file: file)
+        #expect(reopened.playlist(p.id)?.tracks.map(\.title) == ["Three", "One", "Two"])
+    }
+
     @Test func savedAlbumsAndArtistsToggle() {
         let (lib, _) = makeLibrary()
         let album = Coll(kind: "album", id: "MPREb_1", title: "Night Roads", subtitle: "Neon Harbor", thumbnail: nil)
