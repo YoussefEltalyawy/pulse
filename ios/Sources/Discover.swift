@@ -118,18 +118,19 @@ struct Placeholder: View {
 struct ShelfPlaceholder: View {
     var size: CGFloat = 140
     var body: some View {
-        HStack(spacing: 14) {
-            ForEach(0..<3, id: \.self) { _ in
-                VStack(alignment: .leading, spacing: 6) {
-                    Placeholder(width: size, height: size)
-                    Placeholder(width: size * 0.8, height: 12, radius: 4)
-                    Placeholder(width: size * 0.5, height: 10, radius: 4)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(0..<3, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Placeholder(width: size, height: size)
+                        Placeholder(width: size * 0.8, height: 12, radius: 4)
+                        Placeholder(width: size * 0.5, height: 10, radius: 4)
+                    }
                 }
             }
+            .padding(.horizontal, 20)
         }
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .clipped()
+        .scrollDisabled(true)                                  // loading art only; a real shelf takes over when it arrives
     }
 }
 
@@ -192,6 +193,7 @@ struct HomeMix: Identifiable, Hashable {
 /// The square card for a mix: the cover of its first song, with a coloured band and the mix's name.
 struct MixCard: View {
     @Environment(PlayerModel.self) private var player
+    @Environment(\.navPath) private var path
     let mix: HomeMix
     var size: CGFloat = 150
     var body: some View {
@@ -208,11 +210,15 @@ struct MixCard: View {
             Text(mix.detail).font(.caption).foregroundStyle(Theme.muted).lineLimit(2).frame(width: size, alignment: .leading)
         }
         .contentShape(Rectangle())
-        .onTapGesture { tap(); if let f = mix.tracks.first { player.play(f, in: mix.tracks) } }
+        .onTapGesture { tap(); open() }
         .contextMenu {
             Button { if let f = mix.tracks.first { player.play(f, in: mix.tracks) } } label: { Label("Play", systemImage: "play.fill") }
             Button { let s = mix.tracks.shuffled(); if let f = s.first { player.play(f, in: s) } } label: { Label("Shuffle", systemImage: "shuffle") }
         }
+    }
+
+    private func open() {
+        path?.wrappedValue.append(SongsPage(title: mix.label, tracks: mix.tracks))
     }
 }
 

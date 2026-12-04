@@ -1,10 +1,16 @@
 import SwiftUI
 import AVKit
+import AVFoundation
 import MediaPlayer
 
 struct NowPlayingView: View {
     @Environment(PlayerModel.self) private var player
+    @AppStorage("accent") private var accentHex = "#00c7d9"
     @State private var page = 0                       // 0 cover, 1 lyrics, 2 queue
+
+    private var accent: Color {
+        accentHex == "art" ? (player.artAccent ?? Theme.pulse) : Color(hex: accentHex)
+    }
 
     var body: some View {
         let t = player.current
@@ -15,7 +21,7 @@ struct NowPlayingView: View {
                 Capsule().fill(Color.white.opacity(0.4)).frame(width: 38, height: 5).padding(.top, 10).padding(.bottom, 14)
 
                 if page == 0 {
-                    Cover(track: t, radius: 14, px: 1000)
+                    Cover(track: t, radius: 14, px: 1200)
                         .aspectRatio(1, contentMode: .fit)
                         .shadow(color: Color.black.opacity(0.45), radius: 28, y: 16)
                         .scaleEffect(player.isPlaying ? 1 : 0.84)
@@ -50,6 +56,7 @@ struct NowPlayingView: View {
             }
         }
         .foregroundStyle(Color.white)
+        .tint(accent)
         .environment(\.colorScheme, .dark)
         .animation(.spring(response: 0.42, dampingFraction: 0.86), value: page)
     }
@@ -73,7 +80,7 @@ struct NowPlayingView: View {
 
     private func likeButton(_ t: Track) -> some View {
         let on = player.liked.contains(t.id)
-        return GlassIconButton(symbol: on ? "heart.fill" : "heart", size: 36, color: on ? Theme.accent : Color.white,
+        return GlassIconButton(symbol: on ? "heart.fill" : "heart", size: 36, color: on ? accent : Color.white,
                                label: on ? "Remove from liked" : "Like") { player.toggleLike(t) }
             .symbolEffect(.bounce, value: on)
     }
@@ -112,7 +119,7 @@ struct NowPlayingView: View {
         HStack {
             Button { tap(); player.toggleShuffle() } label: {
                 Image(systemName: "shuffle").font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(player.shuffle ? Theme.accent : Color.white.opacity(0.6)).frame(width: 44, height: 44)
+                    .foregroundStyle(player.shuffle ? accent : Color.white.opacity(0.6)).frame(width: 44, height: 44)
             }
             .accessibilityLabel("Shuffle")
             Spacer()
@@ -145,7 +152,7 @@ struct NowPlayingView: View {
             Spacer()
             Button { tap(); player.cycleRepeat() } label: {
                 Image(systemName: player.repeatMode == 2 ? "repeat.1" : "repeat").font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(player.repeatMode == 0 ? Color.white.opacity(0.6) : Theme.accent).frame(width: 44, height: 44)
+                    .foregroundStyle(player.repeatMode == 0 ? Color.white.opacity(0.6) : accent).frame(width: 44, height: 44)
             }
             .accessibilityLabel("Repeat")
         }
@@ -157,7 +164,7 @@ struct NowPlayingView: View {
         HStack {
             pageButton(1, "quote.bubble", "Lyrics")
             Spacer()
-            AirPlayButton().frame(width: 44, height: 44)
+            AirPlayButton(accent: UIColor(accent)).frame(width: 44, height: 44)
             Spacer()
             pageButton(2, "list.bullet", "Queue")
         }
@@ -166,7 +173,7 @@ struct NowPlayingView: View {
 
     private func pageButton(_ p: Int, _ symbol: String, _ label: String) -> some View {
         Button { tap(); page = page == p ? 0 : p } label: {
-            Image(systemName: page == p ? symbol + ".fill" : symbol)
+            Image(systemName: page == p && symbol != "list.bullet" ? symbol + ".fill" : symbol)
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(page == p ? Color.black : Color.white.opacity(0.8))
                 .frame(width: 44, height: 44)
@@ -200,23 +207,99 @@ struct NowPlayingBackdrop: View {
 /// The system volume, as a slim bar between two speaker icons.
 struct VolumeRow: View {
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "speaker.fill").font(.caption)
-            SystemVolumeSlider().frame(height: 30)
-            Image(systemName: "speaker.wave.3.fill").font(.caption)
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "speaker.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 18, height: 18)
+            SystemVolumeSlider()
+                .frame(height: 24)
+            Image(systemName: "speaker.wave.3.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 22, height: 18)
         }
+        .frame(height: 24)
         .foregroundStyle(Color.white.opacity(0.6))
     }
 }
 
 struct SystemVolumeSlider: UIViewRepresentable {
-    func makeUIView(context: Context) -> MPVolumeView {
-        let v = MPVolumeView(frame: .zero)
-        v.tintColor = .white
-        v.setVolumeThumbImage(UIImage(), for: .normal)
-        return v
+    func makeUIView(context: Context) -> VolumeControlView { VolumeControlView() }
+    func updateUIView(_ uiView: VolumeControlView, context: Context) {}
+}
+
+/// A slim volume bar drawn by Pulse, with the system volume control kept off-screen so the bar still
+/// appears in Simulator builds where MPVolumeView hides itself. Dragging it drives the real system volume.
+final class VolumeControlView: UIView {
+    private let slider = UISlider()
+    private let volumeView = MPVolumeView(frame: .zero)
+    private var systemSlider: UISlider?
+    private var volumeObservation: NSKeyValueObservation?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+
+        volumeView.alpha = 0.01
+        volumeView.isUserInteractionEnabled = false
+        volumeView.frame = CGRect(x: -1000, y: -1000, width: 1, height: 1)
+        addSubview(volumeView)
+
+        slider.minimumValue = 0
+        slider.maximumValue = 1
+        slider.value = AVAudioSession.sharedInstance().outputVolume
+        slider.setThumbImage(UIImage(), for: .normal)
+        slider.setMinimumTrackImage(Self.trackImage(color: .white), for: .normal)
+        slider.setMaximumTrackImage(Self.trackImage(color: UIColor.white.withAlphaComponent(0.25)), for: .normal)
+        slider.addTarget(self, action: #selector(volumeChanged(_:)), for: .valueChanged)
+        addSubview(slider)
+
+        volumeObservation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) { [weak self] session, _ in
+            DispatchQueue.main.async { self?.syncVolume(session.outputVolume) }
+        }
     }
-    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 24) }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        slider.frame = bounds
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, systemSlider == nil else { return }
+        volumeView.layoutIfNeeded()
+        systemSlider = volumeSlider(in: volumeView)
+    }
+
+    private func syncVolume(_ value: Float) {
+        if abs(slider.value - value) > 0.01 { slider.setValue(value, animated: true) }
+    }
+
+    @objc private func volumeChanged(_ sender: UISlider) {
+        if systemSlider == nil { systemSlider = volumeSlider(in: volumeView) }
+        guard let systemSlider else { return }
+        systemSlider.value = sender.value
+        systemSlider.sendActions(for: .valueChanged)
+    }
+
+    private func volumeSlider(in view: UIView) -> UISlider? {
+        for subview in view.subviews {
+            if let slider = subview as? UISlider { return slider }
+            if let slider = volumeSlider(in: subview) { return slider }
+        }
+        return nil
+    }
+
+    private static func trackImage(color: UIColor) -> UIImage {
+        let size = CGSize(width: 12, height: 4)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            color.setFill()
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height / 2).fill()
+        }
+        return image.resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: 2, bottom: 0, right: 2), resizingMode: .stretch)
+    }
 }
 
 struct LyricsView: View {
@@ -294,25 +377,47 @@ struct LyricsView: View {
 struct QueueView: View {
     @Environment(PlayerModel.self) private var player
 
-    var body: some View {
-        List {
-            ForEach(Array(player.queue.enumerated()), id: \.element.id) { i, t in
-                TrackRow(track: t, playing: i == player.index)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .onTapGesture { tap(); player.jump(to: i) }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        if i != player.index {
-                            Button(role: .destructive) { tap(.medium); player.removeFromQueue(at: i) } label: { Label("Remove", systemImage: "trash") }
-                        }
-                    }
-                    .contextMenu {
-                        if i > 0 { Button { player.moveQueueItem(from: i, to: i - 1) } label: { Label("Move up", systemImage: "arrow.up") } }
-                        if i < player.queue.count - 1 { Button { player.moveQueueItem(from: i, to: i + 1) } label: { Label("Move down", systemImage: "arrow.down") } }
-                        if i != player.index { Button { player.moveQueueItem(from: i, to: player.index + 1) } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") } }
-                    }
+    private func row(_ i: Int) -> some View {
+        TrackRow(track: player.queue[i], playing: i == player.index)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .onTapGesture { tap(); player.jump(to: i) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                if i != player.index {
+                    Button(role: .destructive) { tap(.medium); player.removeFromQueue(at: i) } label: { Label("Remove", systemImage: "trash") }
+                }
             }
-            .onMove { player.moveInQueue(from: $0, to: $1) }
+            .contextMenu {
+                if i > player.index + 1 { Button { player.moveQueueItem(from: i, to: i - 1) } label: { Label("Move up", systemImage: "arrow.up") } }
+                if i < player.queue.count - 1 { Button { player.moveQueueItem(from: i, to: i + 1) } label: { Label("Move down", systemImage: "arrow.down") } }
+                if i != player.index { Button { player.moveQueueItem(from: i, to: player.index + 1) } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") } }
+            }
+    }
+
+    var body: some View {
+        let manual = player.manualCount
+        let manualStart = player.index + 1
+        let restStart = manualStart + manual
+        let manualRows = manual > 0 ? Array(manualStart..<restStart) : []
+        let restRows = restStart < player.queue.count ? Array(restStart..<player.queue.count) : []
+        return List {
+            if player.queue.indices.contains(player.index) {
+                Section("Now playing") {
+                    row(player.index)
+                }
+            }
+            if !manualRows.isEmpty {
+                Section("Next in queue") {
+                    ForEach(manualRows, id: \.self) { row($0) }
+                        .onMove { player.moveQueueSection(start: manualStart, count: manual, from: $0, to: $1) }
+                }
+            }
+            if !restRows.isEmpty {
+                Section("Next up") {
+                    ForEach(restRows, id: \.self) { row($0) }
+                        .onMove { player.moveQueueSection(start: restStart, count: restRows.count, from: $0, to: $1) }
+                }
+            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -369,10 +474,12 @@ struct ScrubberView: View {
 
 /// The system AirPlay / output picker.
 struct AirPlayButton: UIViewRepresentable {
+    let accent: UIColor
+
     func makeUIView(context: Context) -> AVRoutePickerView {
         let v = AVRoutePickerView()
         v.tintColor = UIColor.label.withAlphaComponent(0.8)
-        v.activeTintColor = UIColor.tintColor
+        v.activeTintColor = accent
         return v
     }
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}

@@ -6,6 +6,7 @@ import SwiftUI
 final class Downloads {
     private(set) var tracks: [Track] = []
     private(set) var arts: Set<String> = []                       // songs whose cover is saved next to the audio
+    private(set) var totalBytes: Int64 = 0
     private let dir: URL
     static weak var current: Downloads?
 
@@ -19,7 +20,7 @@ final class Downloads {
         dir = d
         reload()
         Downloads.current = self
-        Task { for t in tracks where !arts.contains(t.id) { await fetchArt(t) } }     // covers for songs saved before this
+        Task { for t in tracks { await fetchArt(t, upgrade: true) } }     // covers for songs saved before this; old 600px copies are upgraded
     }
 
     func url(for id: String) -> URL? {
@@ -31,12 +32,21 @@ final class Downloads {
     /// The saved cover, so downloaded songs show their artwork offline.
     func artURL(for id: String) -> URL? { arts.contains(id) ? dir.appendingPathComponent("\(id).jpg") : nil }
 
-    func fetchArt(_ t: Track) async {
-        guard !arts.contains(t.id), let u = t.thumbnail else { return }
-        guard let (d, r) = try? await URLSession.shared.data(from: resized(u, 600)),
+    func fetchArt(_ t: Track, upgrade: Bool = false) async {
+        guard let u = t.thumbnail else { return }
+        if arts.contains(t.id), !(upgrade && lowResArt(t.id)) { return }
+        guard let (d, r) = try? await URLSession.shared.data(from: resized(u, 1200)),
               (r as? HTTPURLResponse)?.statusCode == 200, UIImage(data: d) != nil else { return }
-        guard (try? d.write(to: dir.appendingPathComponent("\(t.id).jpg"), options: .atomic)) != nil else { return }
+        let file = dir.appendingPathComponent("\(t.id).jpg")
+        guard (try? d.write(to: file, options: .atomic)) != nil else { return }
+        ImageCache.shared.invalidate(file)
         arts.insert(t.id)
+    }
+
+    private func lowResArt(_ id: String) -> Bool {
+        let file = dir.appendingPathComponent("\(id).jpg")
+        guard let data = try? Data(contentsOf: file), let img = UIImage(data: data) else { return true }
+        return max(img.size.width * img.scale, img.size.height * img.scale) < 1000
     }
 
     /// Moves a finished download into place.
@@ -47,6 +57,7 @@ final class Downloads {
         try JSONEncoder().encode(track).write(to: dir.appendingPathComponent("\(track.id).json"), options: .atomic)
         tracks.removeAll { $0.id == track.id }
         tracks.insert(track, at: 0)
+        updateTotalBytes()
         Task { await fetchArt(track) }
     }
 
@@ -56,6 +67,19 @@ final class Downloads {
         try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(t.id).jpg"))
         arts.remove(t.id)
         tracks.removeAll { $0.id == t.id }
+        updateTotalBytes()
+    }
+
+    func size(for id: String) -> Int64 {
+        let file = dir.appendingPathComponent("\(id).m4a")
+        return Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    }
+
+    private func updateTotalBytes() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        totalBytes = files.filter { $0.pathExtension == "m4a" }.reduce(0) { total, file in
+            total + Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
     }
 
     private func reload() {
@@ -68,5 +92,6 @@ final class Downloads {
         }
         tracks = found.sorted { $0.0 > $1.0 }.map { $0.1 }
         arts = Set(files.filter { $0.pathExtension == "jpg" }.map { $0.deletingPathExtension().lastPathComponent })
+        updateTotalBytes()
     }
 }

@@ -5,15 +5,15 @@ enum LibSource: Hashable {
     case likes
     case history
     case downloads
+    case localFiles
     case playlist(UUID)
 }
 
 struct LibraryView: View {
     @Environment(PlayerModel.self) private var player
     @State private var picking = false
+    @State private var importingAudio = false
     @State private var showSettings = false
-    @State private var showList = false
-    @State private var showSpotify = false
     @AppStorage("ytSignedIn") private var signedIn = false
     @Environment(EngineHost.self) private var engine
 
@@ -21,28 +21,6 @@ struct LibraryView: View {
         let lib = player.lib
         NavigationStack {
             List {
-                Button { tap(); showSpotify = true } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: "square.and.arrow.down.on.square.fill")
-                            .font(.title3).foregroundStyle(Color.black)
-                            .frame(width: 44, height: 44)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Import from Spotify").font(.body.weight(.semibold))
-                            Text("Bring over a playlist, album or song").font(.subheadline).foregroundStyle(Theme.muted)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted)
-                    }
-                    .padding(12)
-                    .frostedCard(radius: 18)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
-
                 NavigationLink(value: LibSource.likes) {
                     entry("heart.fill", "Liked songs", songsLabel(lib.likes.count))
                 }
@@ -55,6 +33,10 @@ struct LibraryView: View {
                 }
                 NavigationLink(value: LibSource.downloads) {
                     entry("arrow.down.circle.fill", "Downloads", songsLabel(player.downloads.tracks.count))
+                }
+                .listRowBackground(Color.clear)
+                NavigationLink(value: LibSource.localFiles) {
+                    entry("folder.fill", "Local files", songsLabel(LocalMusic.shared.tracks.count))
                 }
                 .listRowBackground(Color.clear)
                 NavigationLink(value: LibSource.history) {
@@ -109,11 +91,21 @@ struct LibraryView: View {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     SettingsButton()
                     Menu {
+                        Button { importingAudio = true } label: { Label("Import local audio", systemImage: "folder.badge.plus") }
                         Button { picking = true } label: { Label("Import backup", systemImage: "square.and.arrow.down") }
                         Button { exportBackup() } label: { Label("Back up to a file", systemImage: "square.and.arrow.up") }
-                        Button { showSpotify = true } label: { Label("Import from Spotify", systemImage: "music.note.list") }
-                        Button { showList = true } label: { Label("Search a list", systemImage: "list.bullet.rectangle") }
                     } label: { Image(systemName: "ellipsis.circle") }
+                }
+            }
+            .fileImporter(isPresented: $importingAudio, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
+                switch result {
+                case .success(let urls):
+                    Task {
+                        let count = await LocalMusic.shared.importFiles(urls)
+                        player.notify(count == 0 ? "No audio files were imported" : "Imported \(count) audio file\(count == 1 ? "" : "s")")
+                    }
+                case .failure(let e):
+                    player.notify("Couldn't import audio: " + e.localizedDescription)
                 }
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.json]) { result in
@@ -131,8 +123,6 @@ struct LibraryView: View {
             }
             .navigationDestination(for: LibSource.self) { TrackListScreen(source: $0) }
             .sheet(isPresented: $showSettings) { SettingsView().environment(player).environment(engine) }
-            .sheet(isPresented: $showList) { SearchListView().environment(engine).environment(player) }
-            .sheet(isPresented: $showSpotify) { SpotifyImportView().environment(player).environment(engine) }
             .navigationDestination(for: Coll.self) { CollectionScreen(coll: $0) }
         }
     }
@@ -187,6 +177,7 @@ struct TrackListScreen: View {
         case .likes: return "Liked songs"
         case .history: return "History"
         case .downloads: return "Downloads"
+        case .localFiles: return "Local files"
         case .playlist(let id): return player.lib.playlist(id)?.name ?? "Playlist"
         }
     }
@@ -195,6 +186,7 @@ struct TrackListScreen: View {
         case .likes: return player.lib.likes
         case .history: return player.lib.history
         case .downloads: return player.downloads.tracks
+        case .localFiles: return LocalMusic.shared.tracks
         case .playlist(let id): return player.lib.playlist(id)?.tracks ?? []
         }
     }
@@ -203,7 +195,7 @@ struct TrackListScreen: View {
         let list = tracks
         List {
             if list.isEmpty {
-                Text(source == .likes ? "Swipe a song right to like it." : source == .history ? "Songs you play show up here." : source == .downloads ? "Long-press a song and choose Download." : "Long-press a song and choose Add to playlist.")
+                Text(source == .likes ? "Swipe a song right to like it." : source == .history ? "Songs you play show up here." : source == .downloads ? "Long-press a song and choose Download." : source == .localFiles ? "Import audio from the Library menu to play files stored on this iPhone." : "Long-press a song and choose Add to playlist.")
                     .foregroundStyle(Theme.muted)
                     .listRowBackground(Color.clear)
             } else {
@@ -226,7 +218,25 @@ struct TrackListScreen: View {
                     .padding(.horizontal, 20)
                     .homeRow(top: 8, bottom: 14)
                 }
-                SongList(tracks: list, onRemove: removeAction)
+                if source == .downloads {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "internaldrive.fill").font(.title3).foregroundStyle(Theme.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Storage used").font(.body.weight(.semibold))
+                                Text("\(list.count) downloaded song\(list.count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(Theme.muted)
+                            }
+                            Spacer()
+                            Text(bytes(player.downloads.totalBytes)).font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .padding(14)
+                    .frostedCard(radius: 18)
+                    .padding(.horizontal, 16)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+                SongList(tracks: list, onRemove: removeAction, onMove: moveAction)
             }
         }
         .listStyle(.plain)
@@ -238,6 +248,7 @@ struct TrackListScreen: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if !list.isEmpty {
+                    if case .playlist = source { EditButton() }
                     Button { tap(); player.play(list[0], in: list) } label: { Label("Play all", systemImage: "play.fill") }
                     Menu {
                         Button { player.addToQueue(list) } label: { Label("Add all to queue", systemImage: "text.append") }
@@ -255,6 +266,18 @@ struct TrackListScreen: View {
                 ToolbarItem(placement: .navigationBarLeading) { Button("Clear") { player.lib.clearHistory() } }
             }
         }
+        .onAppear {
+            if case .playlist(let id) = source { player.lib.markPlaylistUsed(id) }
+        }
+    }
+
+    private func bytes(_ n: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+    }
+
+    private var moveAction: ((IndexSet, Int) -> Void)? {
+        guard case .playlist(let id) = source else { return nil }
+        return { offsets, destination in player.lib.movePlaylistTracks(id, from: offsets, to: destination) }
     }
 
     private var removeAction: ((Track) -> Void)? {
@@ -262,6 +285,7 @@ struct TrackListScreen: View {
         case .playlist(let id): return { t in player.lib.remove(t, from: id) }
         case .likes: return { t in player.lib.toggleLike(t) }
         case .downloads: return { t in player.removeDownload(t) }
+        case .localFiles: return { t in LocalMusic.shared.remove(t) }
         case .history: return nil
         }
     }

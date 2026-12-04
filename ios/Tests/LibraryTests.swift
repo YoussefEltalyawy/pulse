@@ -62,6 +62,19 @@ struct LibraryTests {
         #expect(lib.playlist(p.id) == nil)
     }
 
+    @Test func playlistSongsCanBeReorderedAndPersist() throws {
+        let (lib, file) = makeLibrary()
+        let p = lib.newPlaylist("Road trip", with: song("aaaaaaaaaaa", "One"))
+        #expect(lib.add(song("bbbbbbbbbbb", "Two"), to: p.id))
+        #expect(lib.add(song("ccccccccccc", "Three"), to: p.id))
+
+        lib.movePlaylistTracks(p.id, from: IndexSet(integer: 2), to: 0)
+        #expect(lib.playlist(p.id)?.tracks.map(\.title) == ["Three", "One", "Two"])
+
+        let reopened = Library(file: file)
+        #expect(reopened.playlist(p.id)?.tracks.map(\.title) == ["Three", "One", "Two"])
+    }
+
     @Test func savedAlbumsAndArtistsToggle() {
         let (lib, _) = makeLibrary()
         let album = Coll(kind: "album", id: "MPREb_1", title: "Night Roads", subtitle: "Neon Harbor", thumbnail: nil)
@@ -77,6 +90,25 @@ struct LibraryTests {
         #expect(lib.plays[0].title == "Echoes")
         lib.clearPlays()
         #expect(lib.plays.isEmpty)
+    }
+
+    @Test func frequentPlaylistsUseListeningHistoryAndPersistedOpens() {
+        let (lib, file) = makeLibrary()
+        let first = song("aaaaaaaaaaa")
+        let second = song("bbbbbbbbbbb")
+        let older = lib.newPlaylist("Older", with: first)
+        let newer = lib.newPlaylist("Newer", with: second)
+
+        #expect(lib.frequentPlaylists(limit: 3).isEmpty)
+        lib.recordPlay(first, seconds: 120)
+        lib.recordPlay(first, seconds: 90)
+        #expect(lib.frequentPlaylists(limit: 1).first?.id == older.id)
+
+        lib.markPlaylistUsed(newer.id)
+        #expect(lib.frequentPlaylists(limit: 1).first?.id == newer.id)
+
+        let reopened = Library(file: file)
+        #expect(reopened.frequentPlaylists(limit: 1).first?.id == newer.id)
     }
 }
 

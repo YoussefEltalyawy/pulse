@@ -14,6 +14,7 @@ struct SettingsView: View {
     @AppStorage("accent") private var accentHex = "#00c7d9"          // a colour, or "art" to follow the cover
     @AppStorage("sponsorBlock") private var sponsorBlock = false
     @AppStorage("dynamic") private var dynamicQueue = true
+    @AppStorage("ytVideos") private var ytVideos = true
     @AppStorage("quality") private var quality = "high"
     @AppStorage("dlQuality") private var dlQuality = "high"
     @AppStorage("smartDl") private var smartDl = false
@@ -31,11 +32,12 @@ struct SettingsView: View {
     @AppStorage("ytName") private var accountName = ""
     @State private var showSignIn = false
     @State private var showTaste = false
+    @State private var showSpotify = false
     @State private var report: (title: String, text: String)?
     @State private var checking = false
 
     private let homeSections: [(id: String, label: String)] = [
-        ("moods", "Mood chips"), ("jump", "Quick access"), ("made", "Made for you"), ("listen", "Listen again"), ("mix", "Picked for you"), ("because", "Because you played"), ("quick", "Quick picks"), ("trend", "Trending"),
+        ("moods", "Mood chips"), ("jump", "Quick access"), ("made", "Made for you"), ("listen", "Listen again"), ("mix", "Picked for you"), ("because", "Because you played"), ("quick", "Quick picks"),
     ]
 
     private func homeBinding(_ id: String) -> Binding<Bool> {
@@ -80,10 +82,11 @@ struct SettingsView: View {
                     Toggle("Keep playing similar songs", isOn: $player.autoplay)
                     Toggle("Dynamic queue", isOn: $dynamicQueue)
                     Toggle("Skip non-music parts", isOn: $sponsorBlock)
+                    Toggle("Include YouTube videos in search", isOn: $ytVideos)
                 } header: {
                     Text("Playback")
                 } footer: {
-                    Text("Similar songs are added when your queue is about to end. Dynamic queue stops lining up an artist you keep skipping. Skipping uses SponsorBlock to jump over intros, outros and talking in music videos.")
+                    Text("Similar songs are added when your queue is about to end. Dynamic queue stops lining up an artist you keep skipping. Skipping uses SponsorBlock to jump over intros, outros and talking in music videos. YouTube videos help with niche songs that are not on YouTube Music.")
                 }
 
                 Section {
@@ -110,6 +113,7 @@ struct SettingsView: View {
                     Toggle("Download songs I play", isOn: $autoDl)
                     Toggle("Smart downloads", isOn: $smartDl)
                     LabeledContent("Saved songs", value: "\(player.downloads.tracks.count)")
+                    LabeledContent("Storage used", value: ByteCountFormatter.string(fromByteCount: player.downloads.totalBytes, countStyle: .file))
                 } header: {
                     Text("Downloads")
                 } footer: {
@@ -124,7 +128,7 @@ struct SettingsView: View {
                 } header: {
                     Text("For you")
                 } footer: {
-                    Text("Home, Quick picks, New releases, Trending and Charts show music from around the world. Turn Global content off to follow your location instead. Location uses your phone's region, not GPS.")
+                    Text("Home, Quick picks, New releases and Charts show music from around the world. Turn Global content off to follow your location instead. Location uses your phone's region, not GPS.")
                 }
 
                 Section {
@@ -203,6 +207,10 @@ struct SettingsView: View {
                     Text("Choose what shows on Home. Hidden sections are not loaded.")
                 }
 
+                Section("Import") {
+                    Button("Import from Spotify") { showSpotify = true }
+                }
+
                 Section("Your data") {
                     Button("Clear listening history") { player.lib.clearHistory(); player.notify("History cleared") }
                     Button("Clear listening stats", role: .destructive) { player.lib.clearPlays(); player.notify("Stats cleared") }
@@ -236,6 +244,7 @@ struct SettingsView: View {
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("Done") { dismiss() } } }
             .sheet(isPresented: $showSignIn) { SignInSheet().environment(engine) }
             .sheet(isPresented: $showTaste) { TasteSheet().environment(engine) }
+            .sheet(isPresented: $showSpotify) { SpotifyImportView().environment(player).environment(engine) }
             .sheet(isPresented: Binding(get: { report != nil }, set: { if !$0 { report = nil } })) {
                 ReportSheet(title: report?.title ?? "", text: report?.text ?? "")
             }

@@ -3,6 +3,13 @@ import Foundation
 /// A resized Google image address (covers come as =w60-h60… and similar).
 func sizedURL(_ s: String?, _ px: Int = 400) -> URL? {
     guard let s = s else { return nil }
+    if let u = URL(string: s), u.host?.contains("ytimg.com") == true {
+        let parts = u.path.split(separator: "/").map(String.init)
+        if let at = parts.firstIndex(where: { $0 == "vi" || $0 == "vi_webp" }), parts.indices.contains(at + 1) {
+            let file = px >= 900 ? "maxresdefault" : px >= 480 ? "hq720" : "hqdefault"
+            return URL(string: "https://i.ytimg.com/vi/\(parts[at + 1])/\(file).jpg")
+        }
+    }
     let sized = s.replacingOccurrences(of: "=w\\d+-h\\d+.*$", with: "=w\(px)-h\(px)-l90-rj", options: .regularExpression)
     return URL(string: sized)
 }

@@ -13,15 +13,17 @@ private struct LibraryData: Codable {
     var plays: [PlayEvent]
     var dislikes: [Track]
     var saved: [Coll]
+    var playlistUses: [String: Int]
 
-    enum CodingKeys: String, CodingKey { case likes, history, playlists, plays, dislikes, saved }
-    init(likes: [Track], history: [Track], playlists: [Playlist], plays: [PlayEvent], dislikes: [Track], saved: [Coll]) {
+    enum CodingKeys: String, CodingKey { case likes, history, playlists, plays, dislikes, saved, playlistUses }
+    init(likes: [Track], history: [Track], playlists: [Playlist], plays: [PlayEvent], dislikes: [Track], saved: [Coll], playlistUses: [String: Int] = [:]) {
         self.likes = likes
         self.history = history
         self.playlists = playlists
         self.plays = plays
         self.dislikes = dislikes
         self.saved = saved
+        self.playlistUses = playlistUses
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -31,6 +33,7 @@ private struct LibraryData: Codable {
         plays = try c.decodeIfPresent([PlayEvent].self, forKey: .plays) ?? []
         dislikes = try c.decodeIfPresent([Track].self, forKey: .dislikes) ?? []
         saved = try c.decodeIfPresent([Coll].self, forKey: .saved) ?? []
+        playlistUses = try c.decodeIfPresent([String: Int].self, forKey: .playlistUses) ?? [:]
     }
 }
 
@@ -46,6 +49,7 @@ final class Library {
     private(set) var dislikes: [Track] = []
     private(set) var dislikedIDs = Set<String>()
     private(set) var saved: [Coll] = []
+    private(set) var playlistUses: [String: Int] = [:]
 
     private let file: URL
 
@@ -64,6 +68,7 @@ final class Library {
             plays = l.plays
             dislikes = l.dislikes
             saved = l.saved
+            playlistUses = l.playlistUses
         }
         likedIDs = Set(likes.map { $0.id })
         dislikedIDs = Set(dislikes.map { $0.id })
@@ -72,7 +77,7 @@ final class Library {
     private func save() {
         likedIDs = Set(likes.map { $0.id })                      // keep the quick lookups in step with the lists
         dislikedIDs = Set(dislikes.map { $0.id })
-        let d = LibraryData(likes: likes, history: history, playlists: playlists, plays: plays, dislikes: dislikes, saved: saved)
+        let d = LibraryData(likes: likes, history: history, playlists: playlists, plays: plays, dislikes: dislikes, saved: saved, playlistUses: playlistUses)
         if let data = try? JSONEncoder().encode(d) { try? data.write(to: file, options: .atomic) }
     }
 
@@ -153,6 +158,35 @@ final class Library {
     }
     func deletePlaylist(_ id: UUID) { playlists.removeAll { $0.id == id }; save() }
     func playlist(_ id: UUID) -> Playlist? { playlists.first { $0.id == id } }
+
+    /// Keeps a manual playlist order when songs are dragged in edit mode.
+    func movePlaylistTracks(_ id: UUID, from offsets: IndexSet, to destination: Int) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].tracks.move(fromOffsets: offsets, toOffset: destination)
+        save()
+    }
+
+    /// Counts opening or playing a playlist, so Home can surface the ones used most.
+    func markPlaylistUsed(_ id: UUID) {
+        playlistUses[id.uuidString, default: 0] += 1
+        save()
+    }
+
+    /// Used playlists ordered by explicit use, then by how often their songs appear in listening stats.
+    func frequentPlaylists(limit: Int) -> [Playlist] {
+        var songPlays: [String: Int] = [:]
+        for play in plays { songPlays[play.id, default: 0] += 1 }
+        let order = Dictionary(uniqueKeysWithValues: playlists.enumerated().map { ($0.element.id, $0.offset) })
+        func score(_ p: Playlist) -> Int {
+            let uses = playlistUses[p.id.uuidString] ?? 0
+            let heard = p.tracks.reduce(0) { $0 + (songPlays[$1.id] ?? 0) }
+            return uses * 5 + heard                      // opening a playlist is a strong recent-use signal
+        }
+        return Array(playlists.filter { score($0) > 0 }.sorted {
+            let ls = score($0), rs = score($1)
+            return ls == rs ? (order[$0.id] ?? 0) < (order[$1.id] ?? 0) : ls > rs
+        }.prefix(limit))
+    }
 
     struct ImportResult { var likes = 0, history = 0, playlists = 0, plays = 0, settings = 0 }
 

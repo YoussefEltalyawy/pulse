@@ -164,10 +164,13 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
     let best = null, top = 0;
     for (const t of found) {
       const nt = norm(t.title);
-      const score = (nt === want ? 3 : nt && (nt.includes(want) || want.includes(nt)) ? 1 : 0)
+      const titleScore = nt === want ? 3 : nt && (nt.includes(want) || want.includes(nt)) ? 1 : 0;
+      const score = titleScore
         + (t.artists.some((a) => { const na = norm(a); return na && wa && (na.includes(wa) || wa.includes(na)); }) ? 2 : 0)
         + (wd && t.duration && Math.abs(secs(t.duration) - wd) <= 6 ? 2 : 0);
-      if (score > top) { top = score; best = t; }
+      // Artist + length alone is not enough: two different songs by one artist can share both,
+      // which made some chosen videos silently turn into another song.
+      if (titleScore > 0 && score > top) { top = score; best = t; }
     }
     return top >= 4 ? best : null;
   });

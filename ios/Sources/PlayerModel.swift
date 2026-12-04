@@ -81,6 +81,15 @@ final class PlayerModel {
     private var fallbackStreak = 0                      // songs in a row whose stream was refused (Auto then downloads first)
     private var songsSinceStreamTry = 0
     private var prefetch: (id: String, task: Task<(file: URL, info: StreamInfo)?, Never>)?
+    private var manualIDs: [String] = []                // songs added with Play next/Add to queue, in the order they should play
+    private var saveTasks: [String: Task<Void, Never>] = [:]
+    private var cancelledDownloads = Set<String>()
+    /// The contiguous block of manually queued songs after the current song (Spotify's "Next in queue").
+    var manualCount: Int {
+        var count = 0, i = index + 1
+        while i < queue.count, manualIDs.contains(queue[i].id) { count += 1; i += 1 }
+        return count
+    }
     /// Download-first: always, or in Auto after two refused streams in a row (streaming is tried again every 8th song).
     private var downloadMode: Bool { startMode == "download" || (startMode == "auto" && fallbackStreak >= 2) }
     private var orderBackup: [Track] = []              // the queue's order before shuffle was switched on
@@ -95,7 +104,7 @@ final class PlayerModel {
     private func warmNext() {
         guard queue.indices.contains(index + 1), !downloadMode else { return }
         let n = queue[index + 1]
-        guard n.video != true, n.id.count >= 11, !downloads.has(n.id), streamCache[n.id] == nil else { return }
+        guard n.video != true, !n.isLocalFile, n.id.count >= 11, !downloads.has(n.id), streamCache[n.id] == nil else { return }
         let q = quality
         Task {
             guard let info = try? await engine.stream(n.id, quality: q) else { return }
@@ -107,7 +116,7 @@ final class PlayerModel {
     /// "Download songs I play": keeps a copy of the song that is playing. A file already fetched for playback is
     /// copied; a streamed song is downloaded quietly in the background.
     private func autoSave(_ t: Track, file: URL? = nil) {
-        guard autoDownload, !downloads.has(t.id), t.id.count >= 11 else { return }
+        guard autoDownload, !t.isLocalFile, !downloads.has(t.id), t.id.count >= 11 else { return }
         if let f = file {
             let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
             if (try? FileManager.default.copyItem(at: f, to: copy)) != nil, (try? downloads.adopt(copy, track: t)) != nil { return }
@@ -158,6 +167,7 @@ final class PlayerModel {
     /// A list of songs (search results): the tapped one plays and the rest follow.
     func play(_ t: Track, in list: [Track]) {
         flushListen()                                   // count the old song before the queue changes
+        manualIDs.removeAll()
         if shuffle && list.count > 1 {                  // the chosen song first, the rest shuffled
             orderBackup = list
             queue = [t] + list.filter { $0.id != t.id }.shuffled()
@@ -258,8 +268,10 @@ final class PlayerModel {
         guard t != current else { return }
         let cur = current
         queue.removeAll { $0 == t }
+        manualIDs.removeAll { $0 == t.id }
         index = queue.firstIndex(of: cur) ?? 0
         queue.insert(t, at: min(index + 1, queue.count))
+        manualIDs.insert(t.id, at: 0)
         flash("Playing next: \(t.title)")
     }
     // MARK: playlists
@@ -274,47 +286,79 @@ final class PlayerModel {
     func add(_ t: Track, to p: Playlist) {
         flash(lib.add(t, to: p.id) ? "Added to \(p.name)" : "Already in \(p.name)")
     }
+    /// Puts a song in the listener-owned queue. If Pulse had only lined it up automatically,
+    /// that automatic occurrence moves into the manual block instead of blocking the action.
+    private func insertManual(_ t: Track) {
+        if let existing = queue.indices.first(where: { $0 != index && queue[$0].id == t.id }) {
+            queue.remove(at: existing)
+            if existing < index { index -= 1 }
+        }
+        if hasTrack {
+            queue.insert(t, at: min(index + 1 + manualCount, queue.count))
+        } else {
+            queue.append(t)
+        }
+        manualIDs.removeAll { $0 == t.id }
+        manualIDs.append(t.id)
+    }
+
     func addToQueue(_ t: Track) {
-        if !queue.contains(t) { queue.append(t) }
+        guard !manualIDs.contains(t.id) else { flash("Already in your queue"); return }
+        insertManual(t)
         flash("Added to queue")
     }
 
     func addToQueue(_ list: [Track]) {
         var added = 0
-        for t in list where !queue.contains(t) {
-            queue.append(t)
+        for t in list where !manualIDs.contains(t.id) {
+            insertManual(t)
             added += 1
         }
-        flash(added == 0 ? "Already in the queue" : "Added \(added) songs to queue")
+        flash(added == 0 ? "Already in your queue" : "Added \(added) song\(added == 1 ? "" : "s") to queue")
     }
 
     func notify(_ text: String) { flash(text) }
 
     /// Saves a song for offline listening.
     func saveOffline(_ t: Track, quiet: Bool = false) {
+        if t.isLocalFile { if !quiet { flash("Local files are already on this device") }; return }
         if downloads.has(t.id) { if !quiet { flash("Already saved") }; return }
         if t.id.count < 11 { if !quiet { flash("This is a sample song") }; return }
         if dlProgress[t.id] != nil { if !quiet { flash("Already downloading") }; return }
         if !quiet { flash("Downloading \(t.title)…") }
-        Task {
+        let id = t.id
+        let task = Task {
             do {
                 try await saveOfflineNow(t)
                 if !quiet { flash("Saved for offline: \(t.title)") }
+            } catch is CancellationError {
             } catch {
                 if !quiet { flash("Download failed: " + String(error.localizedDescription.prefix(80))) }
             }
+            saveTasks[id] = nil
         }
+        saveTasks[id] = task
+    }
+
+    /// Stops an accidental or unwanted download. Waiting downloads are skipped; active ones stop at the next chunk.
+    func cancelDownload(_ t: Track) {
+        cancelledDownloads.insert(t.id)
+        saveTasks[t.id]?.cancel()
+        saveTasks[t.id] = nil
+        dlProgress[t.id] = nil
+        flash("Download stopped")
     }
 
     /// Saves a whole list sequentially, so playlists do not have to be downloaded song by song.
     func saveOffline(_ list: [Track]) {
-        let missing = list.filter { !downloads.has($0.id) && $0.id.count >= 11 && dlProgress[$0.id] == nil }
+        let missing = list.filter { !$0.isLocalFile && !downloads.has($0.id) && $0.id.count >= 11 && dlProgress[$0.id] == nil }
         guard !missing.isEmpty else { flash(list.isEmpty ? "Nothing to download" : "Already saved"); return }
         flash("Downloading \(missing.count) song\(missing.count == 1 ? "" : "s")…")
         Task {
             var saved = 0, failed = 0
             for t in missing { dlProgress[t.id] = -1 }
             for (i, t) in missing.enumerated() {
+                if cancelledDownloads.contains(t.id) { cancelledDownloads.remove(t.id); dlProgress[t.id] = nil; continue }
                 flash("Downloading \(i + 1) of \(missing.count): \(t.title)")
                 do {
                     try await saveOfflineNow(t)
@@ -328,8 +372,9 @@ final class PlayerModel {
     }
 
     private func saveOfflineNow(_ t: Track) async throws {
+        if cancelledDownloads.contains(t.id) { cancelledDownloads.remove(t.id); throw CancellationError() }
         dlProgress[t.id] = 0
-        defer { dlProgress[t.id] = nil }
+        defer { dlProgress[t.id] = nil; cancelledDownloads.remove(t.id) }
         let info = try await engine.stream(t.id, quality: downloadQuality)
         let tmp = try await download(info, t, quiet: true)
         let secs = info.approxMs.map { $0 / 1000 } ?? t.seconds        // the real length, so a saved copy plays right
@@ -380,6 +425,7 @@ final class PlayerModel {
         hasTrack = true
         flushListen()
         let t = current
+        manualIDs = manualIDs.filter { id in queue.enumerated().contains { $0.offset > index && $0.element.id == id } }
         playingTrack = t
         listened = 0
         lastSec = 0
@@ -416,6 +462,17 @@ final class PlayerModel {
     }
 
     private func load(_ original: Track) async {
+        if original.isLocalFile {
+            if let file = LocalMusic.shared.url(for: original.id) {
+                player.replaceCurrentItem(with: AVPlayerItem(url: file))
+                player.play()
+                status = "Playing a local file"
+            } else {
+                status = "This local file is no longer available"
+                isLoading = false
+            }
+            return
+        }
         let t = await resolveSong(original)
         if Task.isCancelled { return }
         if let local = downloads.url(for: t.id) {                  // a saved copy plays with no network
@@ -510,6 +567,7 @@ final class PlayerModel {
         var renewals = 0
         while total == 0 || start < total {
             try Task.checkCancellation()
+            if cancelledDownloads.contains(t.id) { throw CancellationError() }
             let end = start + chunk - 1
             let r = try await v4Request(url: url, headers: ["Range": "bytes=\(start)-\(end)", "User-Agent": mobileUA], timeout: 40)
             if (r.status == 403 || r.status == 410) && renewals < 2 {
@@ -568,7 +626,7 @@ final class PlayerModel {
     private func prefetchNext() {
         guard queue.indices.contains(index + 1) else { return }
         let n = queue[index + 1]
-        guard n.id.count >= 11, downloads.url(for: n.id) == nil, prefetch?.id != n.id else { return }
+        guard !n.isLocalFile, n.id.count >= 11, downloads.url(for: n.id) == nil, prefetch?.id != n.id else { return }
         let q = quality
         let eng = engine
         prefetch = (n.id, Task { [weak self] () -> (file: URL, info: StreamInfo)? in
@@ -651,7 +709,7 @@ final class PlayerModel {
     private struct SBItem: Decodable { let segment: [Double] }
     /// Non-music parts of a music video (intros, outros, talking), from SponsorBlock. Songs it has no data for play normally.
     private func loadSegments(_ t: Track) async {
-        guard t.id.count >= 11 else { return }
+        guard !t.isLocalFile, t.id.count >= 11 else { return }
         let cats = "%5B%22music_offtopic%22,%22intro%22,%22outro%22,%22selfpromo%22,%22sponsor%22,%22interaction%22%5D"
         guard let url = URL(string: "https://sponsor.ajay.app/api/skipSegments?videoID=\(t.id)&categories=\(cats)&actionTypes=%5B%22skip%22%5D"),
               let (data, resp) = try? await URLSession.shared.data(from: url),
@@ -750,7 +808,7 @@ final class PlayerModel {
     /// Keeps the queue going: when three or fewer songs are left (or `force`), adds songs like the last one. Unless `plain`, a couple of
     /// songs you like are used as extra seeds too, so the mix drifts toward your taste. Songs marked "not interested" are left out.
     private func topUp(force: Bool = false, plain: Bool = false, lastFM: Bool? = nil) async {
-        guard !extending, autoplay, let last = queue.last, last.id.count >= 11 else { return }
+        guard !extending, autoplay, let last = queue.last, !last.isLocalFile, last.id.count >= 11 else { return }
         if !force && queue.count - index > 3 { return }
         extending = true
         defer { extending = false }
@@ -790,7 +848,8 @@ final class PlayerModel {
     }
     func removeFromQueue(at i: Int) {
         guard queue.indices.contains(i), i != index else { return }
-        queue.remove(at: i)
+        let removed = queue.remove(at: i)
+        manualIDs.removeAll { $0 == removed.id }
         if i < index { index -= 1 }
     }
     func moveInQueue(from offsets: IndexSet, to destination: Int) {
@@ -805,6 +864,14 @@ final class PlayerModel {
         let item = queue.remove(at: source)
         queue.insert(item, at: destination)
         index = queue.firstIndex(of: cur) ?? min(index, max(0, queue.count - 1))
+    }
+
+    /// Reorders one contiguous upcoming section (manual queue or automatic next-up) without disturbing the rest.
+    func moveQueueSection(start: Int, count: Int, from offsets: IndexSet, to destination: Int) {
+        guard start >= 0, count >= 0, queue.count >= start + count else { return }
+        var section = Array(queue[start..<(start + count)])
+        section.move(fromOffsets: offsets, toOffset: destination)
+        queue.replaceSubrange(start..<(start + count), with: section)
     }
     func seekTo(seconds: Double) {
         player.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600))
