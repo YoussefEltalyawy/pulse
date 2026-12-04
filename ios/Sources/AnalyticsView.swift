@@ -39,7 +39,7 @@ struct AnalyticsView: View {
             .scrollIndicators(.hidden)
             .miniPlayerClearance()
             .pulseBackground()
-            .navigationTitle("Listening stats")
+            .navigationTitle("Stats")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { SettingsButton() } }
         }
     }
@@ -170,10 +170,11 @@ struct AnalyticsView: View {
                 artist: weekArtists.first ?? allArtists.first,
                 song: weekSongs.first ?? allSongs.first,
                 songs: weekSongs.isEmpty ? allSongs : weekSongs,
+                artists: weekArtists.isEmpty ? allArtists : weekArtists,
+                allPlays: plays,
+                weekLabel: weekSongs.isEmpty ? "All time" : weekLabel(currentStart),
                 lookup: lookup
             )
-
-            topSongsCard(weekSongs.isEmpty ? allSongs : weekSongs, lookup: lookup, weekIsEmpty: weekSongs.isEmpty)
 
             let weeks = pastWeeks(plays, currentStart: currentStart)
             if !weeks.isEmpty { pastWeeksCard(weeks, lookup: lookup) }
@@ -186,18 +187,28 @@ struct AnalyticsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func weeklyHero(minutes: Int, plays: Int, streak: Int, artist: ArtistStat?, song: SongStat?, songs: [SongStat], lookup: [String: Track]) -> some View {
+    private func weeklyHero(minutes: Int, plays: Int, streak: Int, artist: ArtistStat?, song: SongStat?, songs: [SongStat], artists: [ArtistStat], allPlays: [PlayEvent], weekLabel: String, lookup: [String: Track]) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(spacing: 12) {
                 minutesCard(minutes: minutes, plays: plays, streak: streak)
                 if let artist {
-                    artistCard(artist, songs: songs, lookup: lookup, artSize: 124)
+                    NavigationLink {
+                        TopArtistsDetailView(artists: artists, songs: songs, allPlays: allPlays, weekLabel: weekLabel, lookup: lookup)
+                    } label: {
+                        artistCard(artist, songs: songs, lookup: lookup, artSize: 124)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .frame(maxWidth: .infinity)
             VStack(spacing: 12) {
                 if let song {
-                    songCard(song, lookup: lookup, artSize: 128)
+                    NavigationLink {
+                        TopSongsDetailView(songs: songs, allPlays: allPlays, weekLabel: weekLabel, lookup: lookup)
+                    } label: {
+                        songCard(song, lookup: lookup, artSize: 128)
+                    }
+                    .buttonStyle(.plain)
                 }
                 smallStatCard(title: "Day streak", value: "\(streak)", note: "Keep it going")
             }
@@ -205,11 +216,11 @@ struct AnalyticsView: View {
         }
     }
 
-    private func cardHeader(_ title: String) -> some View {
+    private func cardHeader(_ title: String, navigable: Bool = false) -> some View {
         HStack {
             Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color.white.opacity(0.72)).lineLimit(1).minimumScaleFactor(0.8)
             Spacer()
-            Image(systemName: "chevron.right").font(.body.weight(.semibold)).foregroundStyle(Color.white.opacity(0.72))
+            if navigable { Image(systemName: "chevron.right").font(.body.weight(.semibold)).foregroundStyle(Color.white.opacity(0.72)) }
         }
     }
 
@@ -240,18 +251,12 @@ struct AnalyticsView: View {
     private func artistCard(_ artist: ArtistStat, songs: [SongStat], lookup: [String: Track], artSize: CGFloat) -> some View {
         let rep = songs.first { primaryArtist($0.artist) == artist.name }.map { displayTrack($0, lookup: lookup) }
         return VStack(alignment: .leading, spacing: 5) {
-            cardHeader("Top artist")
+            cardHeader("Top artist", navigable: true)
             Text(artist.name).font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.75)
             HStack {
                 Spacer()
-                Group {
-                    if let rep {
-                        Cover(track: rep, radius: artSize / 2, px: 400)
-                    } else {
-                        ZStack { Theme.placeholder; Image(systemName: "person.fill").font(.title).foregroundStyle(Theme.accent) }
-                    }
-                }
-                .frame(width: artSize, height: artSize)
+                ArtistStatImage(artist: artist.name, fallback: rep, px: 400)
+                    .frame(width: artSize, height: artSize)
                 .clipShape(Circle())
                 .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
                 Spacer()
@@ -265,7 +270,7 @@ struct AnalyticsView: View {
 
     private func songCard(_ song: SongStat, lookup: [String: Track], artSize: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            cardHeader("Top song")
+            cardHeader("Top song", navigable: true)
             Text(song.title).font(.title3.bold()).lineLimit(3).minimumScaleFactor(0.78).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
@@ -278,29 +283,6 @@ struct AnalyticsView: View {
             Text("\(song.count) plays").padding(.top, 8).font(.subheadline).foregroundStyle(Theme.muted)
         }
         .padding(14)
-        .spotifyCard()
-    }
-
-    private func topSongsCard(_ songs: [SongStat], lookup: [String: Track], weekIsEmpty: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            (Text("You listened to ") + Text("\(songs.count) songs").foregroundStyle(Theme.accent) + Text(weekIsEmpty ? " overall" : " this week"))
-                .font(.title2.bold())
-                .fixedSize(horizontal: false, vertical: true)
-            ForEach(Array(songs.prefix(5).enumerated()), id: \.element.id) { i, song in
-                HStack(spacing: 12) {
-                    Text("\(i + 1)").font(.subheadline.bold()).foregroundStyle(Theme.accent).frame(width: 20, alignment: .leading)
-                    Cover(track: displayTrack(song, lookup: lookup), radius: 8, px: 150)
-                        .frame(width: 52, height: 52)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(song.title).font(.body.weight(.semibold)).lineLimit(1)
-                        Text(song.artist).font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1)
-                        Text("\(song.count) play\(song.count == 1 ? "" : "s")").font(.caption).foregroundStyle(Theme.muted)
-                    }
-                    Spacer()
-                }
-            }
-        }
-        .padding(16)
         .spotifyCard()
     }
 
@@ -404,6 +386,202 @@ struct AnalyticsView: View {
             }
             if (hours.max() ?? 0) > 0 {
                 Text("You listen most around \(hourName(best)).").font(.footnote).foregroundStyle(Theme.muted)
+            }
+        }
+    }
+}
+
+
+private func statsPrimaryArtist(_ artist: String) -> String {
+    artist.components(separatedBy: ", ").first?.trimmingCharacters(in: .whitespaces) ?? artist
+}
+
+private func statsTrack(_ song: SongStat, lookup: [String: Track]) -> Track {
+    lookup[song.id] ?? Track(id: song.id, title: song.title, artist: song.artist, seconds: 0)
+}
+
+private func statsWeekStart(for date: Date) -> Date {
+    var cal = Calendar(identifier: .gregorian)
+    cal.firstWeekday = 1
+    let parts = cal.dateComponents([.yearForWeekOfYear, .weekOfYear], from: date)
+    return cal.date(from: parts) ?? cal.startOfDay(for: date)
+}
+
+private func weeksInSongTop10(_ song: SongStat, plays: [PlayEvent]) -> Int {
+    var weeks = Set<Date>()
+    for p in plays { weeks.insert(statsWeekStart(for: p.at)) }
+    return weeks.filter { start in
+        guard let end = Calendar.current.date(byAdding: .day, value: 7, to: start) else { return false }
+        let ids = plays.filter { $0.at >= start && $0.at < end }.map { $0.id }
+        var counts: [String: Int] = [:]
+        for id in ids { counts[id, default: 0] += 1 }
+        return counts.sorted { $0.value > $1.value }.prefix(10).contains { $0.key == song.id }
+    }.count
+}
+
+private struct ArtistStatImage: View {
+    @Environment(EngineHost.self) private var engine
+    let artist: String
+    let fallback: Track?
+    var px: Int = 300
+    @State private var url: URL?
+
+    var body: some View {
+        ZStack {
+            if let url {
+                RemoteSquare(url: url, px: px)
+            } else if let fallback {
+                Cover(track: fallback, radius: 0, px: px)
+            } else {
+                ZStack { Theme.placeholder; Image(systemName: "person.fill").foregroundStyle(Theme.accent) }
+            }
+        }
+        .task(id: artist) { await load() }
+    }
+
+    private func load() async {
+        guard url == nil else { return }
+        let q = EngineHost.enc(artist)
+        guard let results = try? await engine.get("/api/artists/search?q=\(q)", as: [Coll].self) else { return }
+        let wanted = artist.lowercased()
+        let best = results.first { $0.title.lowercased() == wanted }
+            ?? results.first { $0.title.lowercased().contains(wanted) || wanted.contains($0.title.lowercased()) }
+            ?? results.first
+        if let u = best?.url { url = u }
+    }
+}
+
+private func statsShareButton(_ text: String) -> some View {
+    ShareLink(item: text) {
+        Image(systemName: "square.and.arrow.up")
+            .font(.headline.weight(.semibold))
+            .frame(width: 38, height: 38)
+            .background(Theme.surface, in: Circle())
+    }
+    .buttonStyle(.plain)
+}
+
+private struct TopSongsDetailView: View {
+    let songs: [SongStat]
+    let allPlays: [PlayEvent]
+    let weekLabel: String
+    let lookup: [String: Track]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(weekLabel).font(.title3).foregroundStyle(Theme.muted)
+                    (Text("You listened to ") + Text("\(songs.count) songs").foregroundStyle(Theme.accent) + Text(weekLabel == "All time" ? "" : " this week"))
+                        .font(.system(size: 34, weight: .heavy))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
+                VStack(alignment: .leading, spacing: 24) {
+                    ForEach(Array(songs.prefix(20).enumerated()), id: \.element.id) { i, song in
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(alignment: .top, spacing: 12) {
+                                Text("\(i + 1)").font(.title3).foregroundStyle(Theme.muted).frame(width: 24)
+                                Cover(track: statsTrack(song, lookup: lookup), radius: 6, px: 220)
+                                    .frame(width: 72, height: 72)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(song.title).font(.title3.weight(.semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                    Text(song.artist).font(.body).foregroundStyle(Theme.muted).lineLimit(1)
+                                    Text("\(song.count) play\(song.count == 1 ? "" : "s")").font(.body).foregroundStyle(Theme.muted)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            let weeks = weeksInSongTop10(song, plays: allPlays)
+                            if weeks > 0 {
+                                Text("\(weeks) week\(weeks == 1 ? "" : "s") in top 10")
+                                    .font(.body).foregroundStyle(Theme.muted)
+                                    .padding(.leading, 36)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .padding(.bottom, 32)
+        }
+        .scrollIndicators(.hidden)
+        .miniPlayerClearance()
+        .pulseBackground()
+        .navigationTitle("Top songs")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                statsShareButton("My top songs on Pulse: " + songs.prefix(3).map { "\($0.title) by \($0.artist)" }.joined(separator: ", "))
+            }
+        }
+    }
+}
+
+private struct TopArtistsDetailView: View {
+    let artists: [ArtistStat]
+    let songs: [SongStat]
+    let allPlays: [PlayEvent]
+    let weekLabel: String
+    let lookup: [String: Track]
+
+    private func representative(_ artist: ArtistStat) -> Track? {
+        songs.first { statsPrimaryArtist($0.artist) == artist.name }.map { statsTrack($0, lookup: lookup) }
+    }
+
+    private func weeksInTop10(_ artist: ArtistStat) -> Int {
+        var weeks = Set<Date>()
+        for p in allPlays { weeks.insert(statsWeekStart(for: p.at)) }
+        return weeks.filter { start in
+            guard let end = Calendar.current.date(byAdding: .day, value: 7, to: start) else { return false }
+            var counts: [String: Int] = [:]
+            for p in allPlays where p.at >= start && p.at < end {
+                counts[statsPrimaryArtist(p.artist), default: 0] += 1
+            }
+            return counts.sorted { $0.value > $1.value }.prefix(10).contains { $0.key == artist.name }
+        }.count
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(weekLabel).font(.title3).foregroundStyle(Theme.muted)
+                    (Text("You listened to ") + Text("\(artists.count) artists").foregroundStyle(Theme.accent) + Text(weekLabel == "All time" ? "" : " this week"))
+                        .font(.system(size: 34, weight: .heavy))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
+                VStack(alignment: .leading, spacing: 26) {
+                    ForEach(Array(artists.prefix(20).enumerated()), id: \.element.name) { i, artist in
+                        HStack(spacing: 14) {
+                            Text("\(i + 1)").font(.title3).foregroundStyle(Theme.muted).frame(width: 24)
+                            ArtistStatImage(artist: artist.name, fallback: representative(artist), px: 220)
+                                .frame(width: 76, height: 76)
+                            .clipShape(Circle())
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(artist.name).font(.title3.weight(.semibold)).lineLimit(1)
+                                let weeks = weeksInTop10(artist)
+                                Text(weeks > 0 ? "\(weeks) week\(weeks == 1 ? "" : "s") in top 10" : "\(artist.count) plays")
+                                    .font(.body).foregroundStyle(Theme.muted)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .padding(.bottom, 32)
+        }
+        .scrollIndicators(.hidden)
+        .miniPlayerClearance()
+        .pulseBackground()
+        .navigationTitle("Top artists")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                statsShareButton("My top artists on Pulse: " + artists.prefix(3).map { $0.name }.joined(separator: ", "))
             }
         }
     }
