@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import UIKit
 @testable import Pulse
 
 @Suite("Small helpers")
@@ -7,6 +8,26 @@ struct HelperTests {
     @Test func coverAddressesAreResized() {
         let u = sizedURL("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", 400)
         #expect(u?.absoluteString == "https://lh3.googleusercontent.com/abc=w400-h400-l90-rj")
+    }
+
+    @Test func youtubeVideoCoversUseLargerFiles() {
+        let u = sizedURL("https://i.ytimg.com/vi/abc123/hqdefault.jpg", 1000)
+        #expect(u?.absoluteString == "https://i.ytimg.com/vi/abc123/maxresdefault.jpg")
+    }
+
+    @Test func smallCachedCoversDoNotSatisfyLargeRequests() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("cover-test-\(UUID().uuidString).jpg")
+        let img = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 1200)).image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 1200, height: 1200))
+        }
+        try img.jpegData(compressionQuality: 0.9)!.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file); ImageCache.shared.invalidate(file) }
+
+        #expect(await ImageCache.shared.load(file, maxPixels: 150) != nil)
+        #expect(ImageCache.shared.image(file, maxPixels: 1000) == nil)
+        #expect(await ImageCache.shared.load(file, maxPixels: 1000) != nil)
+        #expect(ImageCache.shared.image(file, maxPixels: 1000) != nil)
     }
 
     @Test func otherAddressesAreLeftAlone() {

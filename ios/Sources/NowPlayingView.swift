@@ -21,7 +21,7 @@ struct NowPlayingView: View {
                 Capsule().fill(Color.white.opacity(0.4)).frame(width: 38, height: 5).padding(.top, 10).padding(.bottom, 14)
 
                 if page == 0 {
-                    Cover(track: t, radius: 14, px: 1000)
+                    Cover(track: t, radius: 14, px: 1200)
                         .aspectRatio(1, contentMode: .fit)
                         .shadow(color: Color.black.opacity(0.45), radius: 28, y: 16)
                         .scaleEffect(player.isPlaying ? 1 : 0.84)

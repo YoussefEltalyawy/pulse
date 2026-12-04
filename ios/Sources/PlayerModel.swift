@@ -286,32 +286,35 @@ final class PlayerModel {
     func add(_ t: Track, to p: Playlist) {
         flash(lib.add(t, to: p.id) ? "Added to \(p.name)" : "Already in \(p.name)")
     }
-    func addToQueue(_ t: Track) {
-        guard !queue.contains(t) else { flash("Already in the queue"); return }
+    /// Puts a song in the listener-owned queue. If Pulse had only lined it up automatically,
+    /// that automatic occurrence moves into the manual block instead of blocking the action.
+    private func insertManual(_ t: Track) {
+        if let existing = queue.indices.first(where: { $0 != index && queue[$0].id == t.id }) {
+            queue.remove(at: existing)
+            if existing < index { index -= 1 }
+        }
         if hasTrack {
-            let at = min(index + 1 + manualCount, queue.count)
-            queue.insert(t, at: at)
+            queue.insert(t, at: min(index + 1 + manualCount, queue.count))
         } else {
             queue.append(t)
         }
         manualIDs.removeAll { $0 == t.id }
         manualIDs.append(t.id)
+    }
+
+    func addToQueue(_ t: Track) {
+        guard !manualIDs.contains(t.id) else { flash("Already in your queue"); return }
+        insertManual(t)
         flash("Added to queue")
     }
 
     func addToQueue(_ list: [Track]) {
         var added = 0
-        for t in list where !queue.contains(t) {
-            if hasTrack {
-                queue.insert(t, at: min(index + 1 + manualCount, queue.count))
-            } else {
-                queue.append(t)
-            }
-            manualIDs.removeAll { $0 == t.id }
-            manualIDs.append(t.id)
+        for t in list where !manualIDs.contains(t.id) {
+            insertManual(t)
             added += 1
         }
-        flash(added == 0 ? "Already in the queue" : "Added \(added) song\(added == 1 ? "" : "s") to queue")
+        flash(added == 0 ? "Already in your queue" : "Added \(added) song\(added == 1 ? "" : "s") to queue")
     }
 
     func notify(_ text: String) { flash(text) }
