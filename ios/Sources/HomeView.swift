@@ -197,7 +197,6 @@ struct HomeView: View {
     @AppStorage("homeHide") private var hidden = ""             // comma-separated section ids switched off in Settings
     @AppStorage("ytSignedIn") private var signedIn = false
     @State private var ytShelves: [YTShelf] = []
-    @State private var showList = false
     @AppStorage("tasteLangs") private var tasteLangs = ""
     @AppStorage("tasteArtists") private var tasteArtists = ""
     @AppStorage("hideTaste") private var hideTaste = false
@@ -206,7 +205,6 @@ struct HomeView: View {
     @State private var pickedLabel = ""
     @State private var mood = 0
     @State private var quick: [Track] = []
-    @State private var trending: [Track] = []
     @AppStorage("musicSource") private var musicSource = "youtube"        // "youtube" or "lastfm" (Settings)
     @AppStorage("lastfmKey") private var lastfmKey = ""
     @State private var lfmTags: [String] = []
@@ -237,7 +235,9 @@ struct HomeView: View {
         let h = Calendar.current.component(.hour, from: now)
         let g = h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
         let n = userName.trimmingCharacters(in: .whitespaces)
-        return n.isEmpty ? g : "\(g), \(n)"
+        let first = n.split(separator: " ").first.map(String.init) ?? n
+        let short = first.count > 18 ? String(first.prefix(17)) + "…" : first
+        return short.isEmpty ? g : "\(g), \(short)"
     }
 
     var body: some View {
@@ -267,15 +267,10 @@ struct HomeView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    Button { tap(); router.focusSearch = true; router.tab = TabRouter.search } label: { Image(systemName: "magnifyingglass") }
-                        .accessibilityLabel("Search")
-                    Button { showList = true } label: { Image(systemName: "list.bullet.rectangle") }
-                        .accessibilityLabel("Search a list")
                     SettingsButton()
                 }
             }
             .sheet(isPresented: $showTaste) { TasteSheet().environment(engine) }
-            .sheet(isPresented: $showList) { SearchListView().environment(engine).environment(player) }
             .navigationDestination(for: Coll.self) { CollectionScreen(coll: $0) }
             .navigationDestination(for: LibSource.self) { TrackListScreen(source: $0) }
             .navigationDestination(for: SongsPage.self) { SongsScreen(page: $0) }
@@ -321,7 +316,7 @@ struct HomeView: View {
 
         if on("quick") {
             VStack(alignment: .leading, spacing: 10) {
-                SectionHeader(title: "Quick picks", subtitle: "Start radio from a song") {
+                SectionHeader(title: "Quick picks", subtitle: "Based on your listening") {
                     if !quick.isEmpty { PillButton(title: "Play all", icon: "play.fill") { player.play(quick[0], in: quick) } }
                 }
                 if quick.isEmpty && error == nil { RowsPlaceholder(count: 4) } else { QuickPicksGrid(tracks: quick) }
@@ -339,7 +334,6 @@ struct HomeView: View {
         }
         if on("listen") { TrackShelf(title: "Listen again", tracks: Array(player.lib.history.prefix(12))) }
         if on("because") { TrackShelf(title: becauseTitle, subtitle: "Because you played", tracks: because) }
-        if on("trend") && !lfm { TrackShelf(title: "Trending", tracks: trending) }
     }
 
     private var moodChips: some View {
@@ -439,11 +433,12 @@ struct HomeView: View {
     private func loadLastFM() async {
         error = nil
         ytShelves = []
-        trending = []
         do {
             let loc = EngineHost.loc()
             let list = try await (loc.isEmpty ? LastFM.chart(limit: 40) : LastFM.country(loc, limit: 40))
-            quick = await SongMatcher.shared.resolveAll(list, max: 20)
+            let seeds = personalSeeds()
+            let personal = await personalRadioMix(seeds: seeds, limit: 20, includeSeeds: true)
+            quick = personal.count >= 8 ? personal : await SongMatcher.shared.resolveAll(list, max: 20)
         } catch { self.error = error.localizedDescription }
         if lfmTags.isEmpty { lfmTags = (try? await LastFM.topTags(limit: 8)) ?? [] }
 
@@ -483,23 +478,67 @@ struct HomeView: View {
         }
     }
 
+    /// One seed per artist, preferring liked songs and then recent history, so recommendations follow the listener rather than the global chart.
+    private func personalSeeds() -> [Track] {
+        var artists = Set<String>()
+        var out: [Track] = []
+        for t in player.lib.likes + player.lib.history {
+            let artist = t.artist.components(separatedBy: ", ").first ?? t.artist
+            guard !artist.isEmpty, artists.insert(artist).inserted else { continue }
+            out.append(t)
+            if out.count == 8 { break }
+        }
+        return out
+    }
+
+    /// Interleaves the radios of a few personal seeds, keeping the seed songs themselves when wanted.
+    private func personalRadioMix(seeds: [Track], limit: Int, includeSeeds: Bool) async -> [Track] {
+        var lists: [[Track]] = includeSeeds ? [seeds] : []
+        for seed in seeds.prefix(3) {
+            if let radio = try? await engine.radio(seed.id) { lists.append(radio) }
+        }
+        var seen = Set<String>()
+        var out: [Track] = []
+        let deepest = lists.map { $0.count }.max() ?? 0
+        for i in 0..<deepest {
+            for list in lists where i < list.count {
+                let t = list[i]
+                let artist = t.artist.components(separatedBy: ", ").first ?? t.artist
+                let key = (t.title + "|" + artist).lowercased()
+                guard seen.insert(key).inserted else { continue }
+                out.append(t)
+                if out.count == limit { return out }
+            }
+        }
+        return out
+    }
+
     private func loadAll() async {
         recents = RecentPages.all()
         if lfm { await loadLastFM() } else {
-            do {
-                let t = try await engine.quickPicks()
-                if !t.isEmpty { quick = t }
-                error = nil
-            } catch { self.error = "Home failed: " + String(error.localizedDescription.prefix(160)) }
+            let seeds = personalSeeds()
+            if !seeds.isEmpty {
+                let personal = await personalRadioMix(seeds: seeds, limit: 24, includeSeeds: true)
+                if personal.count >= 8 { quick = personal }
+            }
+            if quick.isEmpty {
+                do {
+                    let t = try await engine.quickPicks()
+                    if !t.isEmpty { quick = t }
+                    error = nil
+                } catch { self.error = "Home failed: " + String(error.localizedDescription.prefix(160)) }
+            } else { error = nil }
             if signedIn, let shelves: [YTShelf] = try? await engine.get("/api/ythome") { ytShelves = shelves } else if !signedIn { ytShelves = [] }
-            let loc = EngineHost.loc()
-            if on("trend"), let raw: [RawTrack] = try? await engine.get("/api/trending?country=\(loc.isEmpty ? "ZZ" : loc)") { trending = raw.compactMap { Track($0) } }
             let artists = Taste.artists(tasteArtists), langs = Taste.langs(tasteLangs)
             if on("mix"), !artists.isEmpty || !langs.isEmpty {
                 let ids = artists.prefix(6).map { $0.id }.joined(separator: ",")
                 let l = EngineHost.enc(langs.prefix(3).joined(separator: ","))
                 pickedLabel = (artists.prefix(2).map { $0.name } + langs.prefix(1)).joined(separator: ", ")
                 if let raw: [RawTrack] = try? await engine.get("/api/mix?artists=\(EngineHost.enc(ids))&langs=\(l)") { picked = raw.compactMap { Track($0) }.prefix(16).map { $0 } }
+            } else if on("mix"), seeds.count > 1 {
+                pickedLabel = "From your listening"
+                let quickIDs = Set(quick.map { $0.id })
+                picked = await personalRadioMix(seeds: Array(seeds.dropFirst().prefix(3)), limit: 16, includeSeeds: false).filter { !quickIDs.contains($0.id) }
             } else { picked = [] }
             if on("because"), let last = player.lib.history.first, last.id.count >= 11 {
                 becauseTitle = last.title
@@ -535,7 +574,11 @@ struct HomeView: View {
             var tracks: [Track] = []
             let lists = [own] + radios
             for i in 0..<(lists.map { $0.count }.max() ?? 0) {
-                for l in lists where i < l.count && seen.insert(l[i].id).inserted { tracks.append(l[i]) }
+                for l in lists where i < l.count {
+                    let t = l[i]
+                    let artist = t.artist.components(separatedBy: ", ").first ?? t.artist
+                    if seen.insert((t.title + "|" + artist).lowercased()).inserted { tracks.append(t) }
+                }
             }
             guard tracks.count >= 5 else { continue }
             let names = artists.prefix(2).joined(separator: ", ")

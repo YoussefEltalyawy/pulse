@@ -14,8 +14,6 @@ struct LibraryView: View {
     @State private var picking = false
     @State private var importingAudio = false
     @State private var showSettings = false
-    @State private var showList = false
-    @State private var showSpotify = false
     @AppStorage("ytSignedIn") private var signedIn = false
     @Environment(EngineHost.self) private var engine
 
@@ -23,28 +21,6 @@ struct LibraryView: View {
         let lib = player.lib
         NavigationStack {
             List {
-                Button { tap(); showSpotify = true } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: "square.and.arrow.down.on.square.fill")
-                            .font(.title3).foregroundStyle(Color.black)
-                            .frame(width: 44, height: 44)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Import from Spotify").font(.body.weight(.semibold))
-                            Text("Bring over a playlist, album or song").font(.subheadline).foregroundStyle(Theme.muted)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted)
-                    }
-                    .padding(12)
-                    .frostedCard(radius: 18)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
-
                 NavigationLink(value: LibSource.likes) {
                     entry("heart.fill", "Liked songs", songsLabel(lib.likes.count))
                 }
@@ -118,8 +94,6 @@ struct LibraryView: View {
                         Button { importingAudio = true } label: { Label("Import local audio", systemImage: "folder.badge.plus") }
                         Button { picking = true } label: { Label("Import backup", systemImage: "square.and.arrow.down") }
                         Button { exportBackup() } label: { Label("Back up to a file", systemImage: "square.and.arrow.up") }
-                        Button { showSpotify = true } label: { Label("Import from Spotify", systemImage: "music.note.list") }
-                        Button { showList = true } label: { Label("Search a list", systemImage: "list.bullet.rectangle") }
                     } label: { Image(systemName: "ellipsis.circle") }
                 }
             }
@@ -149,8 +123,6 @@ struct LibraryView: View {
             }
             .navigationDestination(for: LibSource.self) { TrackListScreen(source: $0) }
             .sheet(isPresented: $showSettings) { SettingsView().environment(player).environment(engine) }
-            .sheet(isPresented: $showList) { SearchListView().environment(engine).environment(player) }
-            .sheet(isPresented: $showSpotify) { SpotifyImportView().environment(player).environment(engine) }
             .navigationDestination(for: Coll.self) { CollectionScreen(coll: $0) }
         }
     }

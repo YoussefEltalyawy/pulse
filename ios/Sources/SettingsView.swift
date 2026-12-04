@@ -32,11 +32,12 @@ struct SettingsView: View {
     @AppStorage("ytName") private var accountName = ""
     @State private var showSignIn = false
     @State private var showTaste = false
+    @State private var showSpotify = false
     @State private var report: (title: String, text: String)?
     @State private var checking = false
 
     private let homeSections: [(id: String, label: String)] = [
-        ("moods", "Mood chips"), ("jump", "Quick access"), ("made", "Made for you"), ("listen", "Listen again"), ("mix", "Picked for you"), ("because", "Because you played"), ("quick", "Quick picks"), ("trend", "Trending"),
+        ("moods", "Mood chips"), ("jump", "Quick access"), ("made", "Made for you"), ("listen", "Listen again"), ("mix", "Picked for you"), ("because", "Because you played"), ("quick", "Quick picks"),
     ]
 
     private func homeBinding(_ id: String) -> Binding<Bool> {
@@ -127,7 +128,7 @@ struct SettingsView: View {
                 } header: {
                     Text("For you")
                 } footer: {
-                    Text("Home, Quick picks, New releases, Trending and Charts show music from around the world. Turn Global content off to follow your location instead. Location uses your phone's region, not GPS.")
+                    Text("Home, Quick picks, New releases and Charts show music from around the world. Turn Global content off to follow your location instead. Location uses your phone's region, not GPS.")
                 }
 
                 Section {
@@ -206,6 +207,10 @@ struct SettingsView: View {
                     Text("Choose what shows on Home. Hidden sections are not loaded.")
                 }
 
+                Section("Import") {
+                    Button("Import from Spotify") { showSpotify = true }
+                }
+
                 Section("Your data") {
                     Button("Clear listening history") { player.lib.clearHistory(); player.notify("History cleared") }
                     Button("Clear listening stats", role: .destructive) { player.lib.clearPlays(); player.notify("Stats cleared") }
@@ -239,6 +244,7 @@ struct SettingsView: View {
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("Done") { dismiss() } } }
             .sheet(isPresented: $showSignIn) { SignInSheet().environment(engine) }
             .sheet(isPresented: $showTaste) { TasteSheet().environment(engine) }
+            .sheet(isPresented: $showSpotify) { SpotifyImportView().environment(player).environment(engine) }
             .sheet(isPresented: Binding(get: { report != nil }, set: { if !$0 { report = nil } })) {
                 ReportSheet(title: report?.title ?? "", text: report?.text ?? "")
             }
