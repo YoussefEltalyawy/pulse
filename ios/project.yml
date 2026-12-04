@@ -28,8 +28,8 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: "Pulse"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
-        MARKETING_VERSION: "2.5.2"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "2.6.0"
+        CURRENT_PROJECT_VERSION: "8"
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: complete
         TARGETED_DEVICE_FAMILY: "1"

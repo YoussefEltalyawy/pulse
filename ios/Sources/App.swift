@@ -80,7 +80,7 @@ struct RootView: View {
             Tab("Home", systemImage: "house.fill", value: 0) { HomeView() }
             Tab("Mix", systemImage: "dot.radiowaves.left.and.right", value: 1) { MixView() }
             Tab("Library", systemImage: "square.stack.fill", value: 3) { LibraryView() }
-            Tab("Stats", systemImage: "chart.bar.fill", value: 4) { AnalyticsView() }
+            Tab("Listening stats", systemImage: "chart.bar.fill", value: 4) { AnalyticsView() }
             Tab("Search", systemImage: "magnifyingglass", value: TabRouter.search, role: .search) { ExploreView() }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
@@ -98,7 +98,7 @@ struct RootView: View {
             LibraryView()
                 .tabItem { Label("Library", systemImage: "square.stack.fill") }.tag(3)
             AnalyticsView()
-                .tabItem { Label("Stats", systemImage: "chart.bar.fill") }.tag(4)
+                .tabItem { Label("Listening stats", systemImage: "chart.bar.fill") }.tag(4)
             ExploreView()
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(TabRouter.search)
         }

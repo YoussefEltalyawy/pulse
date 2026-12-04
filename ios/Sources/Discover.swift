@@ -118,18 +118,19 @@ struct Placeholder: View {
 struct ShelfPlaceholder: View {
     var size: CGFloat = 140
     var body: some View {
-        HStack(spacing: 14) {
-            ForEach(0..<3, id: \.self) { _ in
-                VStack(alignment: .leading, spacing: 6) {
-                    Placeholder(width: size, height: size)
-                    Placeholder(width: size * 0.8, height: 12, radius: 4)
-                    Placeholder(width: size * 0.5, height: 10, radius: 4)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(0..<3, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Placeholder(width: size, height: size)
+                        Placeholder(width: size * 0.8, height: 12, radius: 4)
+                        Placeholder(width: size * 0.5, height: 10, radius: 4)
+                    }
                 }
             }
+            .padding(.horizontal, 20)
         }
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .clipped()
+        .scrollDisabled(true)                                  // loading art only; a real shelf takes over when it arrives
     }
 }
 
