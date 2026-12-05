@@ -81,6 +81,10 @@ final class PlayerModel {
     private var fallbackStreak = 0                      // songs in a row whose stream was refused (Auto then downloads first)
     private var songsSinceStreamTry = 0
     private var prefetch: (id: String, task: Task<(file: URL, info: StreamInfo)?, Never>)?
+    private var streamingItem: AVPlayerItem?             // the current direct YouTube stream; nil for files
+    private var streamStallSince: Date?
+    private var lastStreamProgress: Double?
+    private var recoveryAttempt = 0                      // refreshed stream tries for this song before downloading it
     private var manualIDs: [String] = []                // songs added with Play next/Add to queue, in the order they should play
     private var saveTasks: [String: Task<Void, Never>] = [:]
     private var cancelledDownloads = Set<String>()
@@ -139,6 +143,9 @@ final class PlayerModel {
             let s = t.seconds
             MainActor.assumeIsolated { self?.tick(s) }          // delivered on the main queue, so no task is needed
         }
+        Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+            .sink { [weak self] _ in Task { @MainActor in self?.monitorStreamHealth() } }
+            .store(in: &bag)
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in Task { @MainActor in self?.songEnded() } }
@@ -436,6 +443,10 @@ final class PlayerModel {
         segments = []
         expected = 0
         endedHandled = false
+        streamingItem = nil
+        streamStallSince = nil
+        lastStreamProgress = nil
+        recoveryAttempt = 0
         if sponsorBlockOn { Task { await loadSegments(t) } }
         elapsed = 0
         duration = Double(t.seconds)
@@ -461,7 +472,50 @@ final class PlayerModel {
         return song
     }
 
-    private func load(_ original: Track) async {
+    /// Direct YouTube streams can die after the first bytes (network family changes, throttling or an address YouTube
+    /// stops honouring). AVPlayer otherwise waits forever on the same item, which is why pause/unpause looked broken.
+    /// Refresh a stalled stream once at the current position; if it stalls again, use the reliable download path.
+    private func monitorStreamHealth() {
+        guard let item = streamingItem else { streamStallSince = nil; return }
+        guard item === player.currentItem else { streamingItem = nil; streamStallSince = nil; return }
+        let failed = item.status == .failed
+        var stalled = failed || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+
+        // AVPlayer can keep saying "playing" while its clock is not moving (especially when googlevideo stops
+        // answering mid-stream). Treat a motionless playback clock with an empty buffer as a stall too.
+        if !stalled, player.timeControlStatus == .playing, item.isPlaybackBufferEmpty {
+            if let before = lastStreamProgress, abs(elapsed - before) < 0.05 {
+                stalled = true
+            } else {
+                streamStallSince = nil
+            }
+        } else if player.timeControlStatus == .playing, !item.isPlaybackBufferEmpty {
+            streamStallSince = nil
+        }
+        lastStreamProgress = elapsed
+
+        guard stalled else { streamStallSince = nil; return }
+        if streamStallSince == nil { streamStallSince = Date() }
+        let wait: TimeInterval = failed ? 0.5 : 8
+        guard let since = streamStallSince, Date().timeIntervalSince(since) >= wait else { return }
+        restartStream(at: elapsed)
+    }
+
+    private func restartStream(at position: Double) {
+        guard let t = playingTrack else { return }
+        streamingItem = nil
+        streamStallSince = nil
+        lastStreamProgress = nil
+        recoveryAttempt += 1
+        if startMode == "auto" { fallbackStreak += 1 }
+        resumeAt = max(0, position - 1)                  // a little context before the stall
+        let downloadOnly = recoveryAttempt > 1 || startMode == "download"
+        status = downloadOnly ? "Stream stalled. Downloading instead…" : "Stream stalled. Refreshing the address…"
+        loadTask?.cancel()
+        loadTask = Task { await load(t, freshStream: 2, forceDownload: downloadOnly) }
+    }
+
+    private func load(_ original: Track, freshStream: Int = 0, forceDownload: Bool = false) async {
         if original.isLocalFile {
             if let file = LocalMusic.shared.url(for: original.id) {
                 player.replaceCurrentItem(with: AVPlayerItem(url: file))
@@ -494,35 +548,28 @@ final class PlayerModel {
         }
         do {
             let info: StreamInfo
-            if let c = streamCache.removeValue(forKey: t.id), Date().timeIntervalSince(c.at) < 1200 { info = c.info }   // looked up while the last song played
-            else { info = try await engine.stream(t.id, quality: quality) }
+            if freshStream == 0, let c = streamCache.removeValue(forKey: t.id), Date().timeIntervalSince(c.at) < 1200 { info = c.info }   // looked up while the last song played
+            else { info = try await engine.stream(t.id, fresh: freshStream, quality: quality) }
             try Task.checkCancellation()
             expected = Double(info.approxMs ?? 0) / 1000
             status = "Got an address (\((info.bitrate ?? 0) / 1000) kbps). Trying to stream…"
             let mode = startMode                       // "auto", "stream" (never downloads) or "download" (waits for the whole song first)
-            var tryStreaming = mode != "download"
+            var tryStreaming = mode != "download" && !forceDownload
             if mode == "auto" && fallbackStreak >= 2 {  // streams keep being refused: download first, but look again every 8th song
                 songsSinceStreamTry += 1
                 tryStreaming = songsSinceStreamTry % 8 == 0
             }
             if tryStreaming, let url = URL(string: info.url), let item = await tryStream(url) {
                 fallbackStreak = 0
+                streamingItem = item
                 status = "Streaming directly from YouTube"
                 warmNext()
-                // YouTube sometimes accepts the first bytes and refuses later ones: watch for that and switch to a download.
-                for _ in 0..<80 {
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                    if Task.isCancelled || player.currentItem !== item { return }
-                    if item.status == .failed { break }
-                }
-                if item.status != .failed { autoSave(t); return }
-                if mode == "stream" { throw NSError(domain: "play", code: 1, userInfo: [NSLocalizedDescriptionKey: "The stream stopped, and the start mode is Stream (it never downloads)"]) }
-                if mode == "auto" { fallbackStreak += 1 }
-                status = "Stream stopped. Downloading instead…"
+                autoSave(t)
+                return                                    // the health monitor refreshes or downloads this stream if it later stalls
             } else {
                 if mode == "auto" && tryStreaming { fallbackStreak += 1 }
                 if mode == "stream" { throw NSError(domain: "play", code: 1, userInfo: [NSLocalizedDescriptionKey: "YouTube refused the stream, and the start mode is Stream (it never downloads). Change it in Settings."]) }
-                status = mode == "download" ? "Downloading first…" : "Stream refused. Downloading first…"
+                status = forceDownload ? "Stream stalled. Downloading instead…" : mode == "download" ? "Downloading first…" : "Stream refused. Downloading first…"
             }
             try Task.checkCancellation()
             let file = try await download(info, t)
@@ -546,7 +593,7 @@ final class PlayerModel {
         let item = AVPlayerItem(asset: asset)
         player.replaceCurrentItem(with: item)
         player.play()
-        for _ in 0..<40 {                                        // up to 10 seconds
+        for _ in 0..<24 {                                        // up to 6 seconds; a healthy validated address starts much sooner
             if Task.isCancelled { return nil }
             switch item.status {
             case .readyToPlay: return item
@@ -558,7 +605,59 @@ final class PlayerModel {
     }
 
     /// The whole song in a temporary file, fetched with ranged requests over IPv4.
+    /// Known-size files download four ranges at a time: serial one-megabyte requests made fallback playback wait
+    /// for several fresh TLS connections even on a fast network. If a ranged request fails, the serial path below
+    /// still owns YouTube address renewal and remains the conservative fallback.
     private func download(_ info: StreamInfo, _ t: Track, quiet: Bool = false) async throws -> URL {
+        if let total = info.size, total > 2 * 1_048_576 {
+            do { return try await downloadParallel(info, t, total: total, quiet: quiet) }
+            catch is CancellationError { throw CancellationError() }
+            catch { if !quiet { status = "Fast download interrupted. Retrying carefully…" } }
+        }
+        return try await downloadSerial(info, t, quiet: quiet)
+    }
+
+    private func downloadParallel(_ info: StreamInfo, _ t: Track, total: Int, quiet: Bool) async throws -> URL {
+        guard let url = URL(string: info.url) else { throw URLError(.badURL) }
+        let chunk = 1_048_576
+        let ranges: [(Int, Int)] = stride(from: 0, to: total, by: chunk).map { ($0, min($0 + chunk - 1, total - 1)) }
+        var pieces = Array(repeating: Data(), count: ranges.count)
+        var received = 0
+        for batchStart in stride(from: 0, to: ranges.count, by: 4) {
+            try Task.checkCancellation()
+            if cancelledDownloads.contains(t.id) { throw CancellationError() }
+            let batchEnd = min(batchStart + 4, ranges.count)
+            try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+                for i in batchStart..<batchEnd {
+                    let range = ranges[i]
+                    group.addTask {
+                        try Task.checkCancellation()
+                        let r = try await v4Request(url: url, headers: ["Range": "bytes=\(range.0)-\(range.1)", "User-Agent": mobileUA], timeout: 30)
+                        guard r.status == 206 else { throw NSError(domain: "dl", code: r.status, userInfo: [NSLocalizedDescriptionKey: "YouTube answered \(r.status) for a ranged download"]) }
+                        let expected = range.1 - range.0 + 1
+                        guard r.body.count >= expected else { throw V4Error.truncated }
+                        return (i, Data(r.body.prefix(expected)))
+                    }
+                }
+                for try await (i, body) in group {
+                    pieces[i] = body
+                    received += body.count
+                    if self.dlProgress[t.id] != nil { self.dlProgress[t.id] = min(1, Double(received) / Double(total)) }
+                    if !quiet { self.status = "Downloading… \(min(100, received * 100 / total))%" }
+                }
+            }
+        }
+        guard received == total else { throw V4Error.truncated }
+        var data = Data()
+        data.reserveCapacity(total)
+        for piece in pieces { data.append(piece) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(t.id).m4a")
+        try data.write(to: file, options: .atomic)
+        return file
+    }
+
+    /// Serial fallback with address renewal: one ranged request at a time over IPv4.
+    private func downloadSerial(_ info: StreamInfo, _ t: Track, quiet: Bool = false) async throws -> URL {
         guard var url = URL(string: info.url) else { throw URLError(.badURL) }
         let chunk = 1_048_576
         var data = Data()

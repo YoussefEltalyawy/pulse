@@ -82,10 +82,11 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKURLSchemeHandle
         if let h = o["headers"] as? [String: Any] { for (k, v) in h { if let sv = v as? String { headers[k] = sv } } }
         let body = (o["body"] as? String).map { Data($0.utf8) }
         let binary = (o["binary"] as? Bool) ?? false
+        let timeout = (o["timeout"] as? NSNumber)?.doubleValue ?? 30
         Task {
             do {
                 let r = try await Self.pooled(url) ? pooledRequest(url: url, method: method, headers: headers, body: body)
-                                                   : v4Request(url: url, method: method, headers: headers, body: body)
+                                                   : v4Request(url: url, method: method, headers: headers, body: body, timeout: timeout)
                 let text = binary ? r.body.base64EncodedString() : String(decoding: r.body, as: UTF8.self)
                 replyHandler(["status": r.status, "headers": r.headers, "data": text], nil)
             } catch {
