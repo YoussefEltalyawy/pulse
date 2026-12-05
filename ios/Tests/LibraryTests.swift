@@ -75,6 +75,21 @@ struct LibraryTests {
         #expect(reopened.playlist(p.id)?.tracks.map(\.title) == ["Three", "One", "Two"])
     }
 
+
+    @Test func replacingATrackPreservesPlaylistOrderAndAvoidsDuplicates() throws {
+        let (lib, file) = makeLibrary()
+        let old = song("old00000001", "Midnight Drive")
+        let explicit = Track(id: "explicit001", title: "Midnight Drive", artist: "Artist", seconds: 200, explicit: true)
+        let other = song("other000001", "Other")
+        let p = lib.newPlaylist("Road trip", with: old)
+        #expect(lib.add(other, to: p.id))
+        #expect(lib.replaceTrack(old.id, with: explicit))
+        #expect(lib.playlist(p.id)?.tracks.map(\.id) == [explicit.id, other.id])
+
+        let reopened = Library(file: file)
+        #expect(reopened.playlist(p.id)?.tracks.first?.explicit == true)
+    }
+
     @Test func savedAlbumsAndArtistsToggle() {
         let (lib, _) = makeLibrary()
         let album = Coll(kind: "album", id: "MPREb_1", title: "Night Roads", subtitle: "Neon Harbor", thumbnail: nil)

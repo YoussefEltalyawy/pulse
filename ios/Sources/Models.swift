@@ -8,6 +8,7 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
     var thumbnail: URL? = nil
     var album: String? = nil
     var video: Bool? = nil     // a music video rather than a song
+    var explicit: Bool? = nil  // true only when YouTube marks it explicit; nil means unknown
 
     /// Colours used behind (or instead of) the cover.
     var colors: [Color] {
@@ -17,7 +18,7 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
     }
     var art: LinearGradient { LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing) }
 
-    init(id: String, title: String, artist: String, seconds: Int, thumbnail: URL? = nil, album: String? = nil, video: Bool? = nil) {
+    init(id: String, title: String, artist: String, seconds: Int, thumbnail: URL? = nil, album: String? = nil, video: Bool? = nil, explicit: Bool? = nil) {
         self.id = id
         self.title = title
         self.artist = artist
@@ -25,6 +26,7 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
         self.thumbnail = thumbnail
         self.album = album
         self.video = video
+        self.explicit = explicit
     }
 
     /// From the engine's JSON ("3:45" durations, a Google image address for the cover).
@@ -32,7 +34,49 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
         guard let title = r.title, !title.isEmpty else { return nil }
         var secs = 0
         for part in (r.duration ?? "").split(separator: ":") { secs = secs * 60 + (Int(part) ?? 0) }
-        self.init(id: r.videoId, title: title, artist: (r.artists ?? []).joined(separator: ", "), seconds: secs > 0 ? secs : 200, thumbnail: sizedURL(r.thumbnail, 400), album: r.album, video: r.video)
+        self.init(id: r.videoId, title: title, artist: (r.artists ?? []).joined(separator: ", "), seconds: secs > 0 ? secs : 200, thumbnail: sizedURL(r.thumbnail, 400), album: r.album, video: r.video, explicit: r.explicit)
+    }
+}
+
+
+
+
+
+/// The small explicit-content marker shown beside songs that YouTube marks explicit.
+struct ExplicitBadge: View {
+    var body: some View {
+        Text("E")
+            .font(.system(size: 8, weight: .bold))
+            .padding(.horizontal, 3)
+            .padding(.vertical, 1)
+            .background(Theme.muted.opacity(0.3), in: RoundedRectangle(cornerRadius: 2, style: .continuous))
+            .fixedSize()
+    }
+}
+
+/// Global explicit-version preference. YouTube does not mark every clean edit, so a missing flag means
+/// "unknown"; when both variants are present the explicitly marked one wins.
+enum ExplicitPreference {
+    static var enabled: Bool { UserDefaults.standard.object(forKey: "preferExplicit") == nil || UserDefaults.standard.bool(forKey: "preferExplicit") }
+
+    private static func sameVersion(_ a: Track, _ b: Track) -> Bool {
+        SongMatch.normalize(a.title) == SongMatch.normalize(b.title)
+            && SongMatch.normalize(a.artist) == SongMatch.normalize(b.artist)
+            && abs(a.seconds - b.seconds) <= 10
+    }
+
+    /// Removes clean/unknown duplicates when the same song also has an explicitly marked version.
+    static func dedupe(_ tracks: [Track]) -> [Track] {
+        guard enabled else { return tracks }
+        var out: [Track] = []
+        for t in tracks {
+            if let i = out.firstIndex(where: { sameVersion($0, t) }) {
+                if t.explicit == true && out[i].explicit != true { out[i] = t }
+            } else {
+                out.append(t)
+            }
+        }
+        return out
     }
 }
 

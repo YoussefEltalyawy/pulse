@@ -14,6 +14,7 @@ struct RawTrack: Decodable {
     let artists: [String]?
     let album: String?
     let video: Bool?
+    let explicit: Bool?
     let duration: String?
     let thumbnail: String?
 }
@@ -82,10 +83,11 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKURLSchemeHandle
         if let h = o["headers"] as? [String: Any] { for (k, v) in h { if let sv = v as? String { headers[k] = sv } } }
         let body = (o["body"] as? String).map { Data($0.utf8) }
         let binary = (o["binary"] as? Bool) ?? false
+        let timeout = (o["timeout"] as? NSNumber)?.doubleValue ?? 30
         Task {
             do {
                 let r = try await Self.pooled(url) ? pooledRequest(url: url, method: method, headers: headers, body: body)
-                                                   : v4Request(url: url, method: method, headers: headers, body: body)
+                                                   : v4Request(url: url, method: method, headers: headers, body: body, timeout: timeout)
                 let text = binary ? r.body.base64EncodedString() : String(decoding: r.body, as: UTF8.self)
                 replyHandler(["status": r.status, "headers": r.headers, "data": text], nil)
             } catch {
@@ -301,11 +303,23 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     }
 
     func search(_ q: String) async throws -> [Track] {
-        let songs = try await search(q, filter: "songs")
-        guard UserDefaults.standard.object(forKey: "ytVideos") == nil || UserDefaults.standard.bool(forKey: "ytVideos") else { return songs }
-        guard let videos = try? await search(q, filter: "videos") else { return songs }
-        var seen = Set(songs.map { $0.id })
-        return songs + videos.filter { seen.insert($0.id).inserted }
+        func merged(_ query: String) async throws -> [Track] {
+            let songs = try await search(query, filter: "songs")
+            guard UserDefaults.standard.object(forKey: "ytVideos") == nil || UserDefaults.standard.bool(forKey: "ytVideos") else { return songs }
+            guard let videos = try? await search(query, filter: "videos") else { return songs }
+            var seen = Set(songs.map { $0.id })
+            return songs + videos.filter { seen.insert($0.id).inserted }
+        }
+
+        var hits = try await merged(q)
+        // A pasted Spotify-style title often includes "(feat. …)". YouTube can treat that long form as a
+        // clean edit and hide the main explicit album version, so explicitly preferring users get one broader retry.
+        let alternate = SongQuery(title: q, artist: "").alternateText
+        if ExplicitPreference.enabled, alternate != q, let extra = try? await merged(alternate) {
+            var seen = Set(hits.map { $0.id })
+            hits.append(contentsOf: extra.filter { seen.insert($0.id).inserted })
+        }
+        return ExplicitPreference.dedupe(hits)
     }
 
     private func search(_ q: String, filter: String) async throws -> [Track] {

@@ -21,7 +21,7 @@ export function configure(next) { env = { ...env, ...next }; enginePromise = nul
 export function getEngine() {
   enginePromise ??= (async () => {
     const lib = await import("../../vendor/youtubei.js");
-    const probe = async (u, a = 0, b = 1) => { try { return (await fetchBytes(u, a, b, env)).status; } catch { return 0; } };
+    const probe = async (u, a = 0, b = 1) => { try { return (await fetchBytes(u, a, b, env, 6)).status; } catch { return 0; } };
     return createEngine({ Innertube: lib.Innertube, fetch: makeFetch(env), probe, auth });
   })().catch((e) => { enginePromise = null; throw e; });
   return enginePromise;

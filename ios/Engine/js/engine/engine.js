@@ -88,6 +88,7 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
       }
     }
     if (!artists.length && fb.artists) { artists = fb.artists; artistIds = fb.artistIds || []; }
+    const explicit = (it.badges || []).some((b) => b.icon_type === "MUSIC_EXPLICIT_BADGE" || /explicit/i.test(b.accessibility?.accessibility_data?.label || b.label || ""));
     return {
       videoId: id,
       title: T(it.title) || T(it.flex_columns?.[0]?.title),
@@ -97,6 +98,7 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
       duration: it.duration?.text ?? null,
       thumbnail: last(it.thumbnails) ?? last(it.thumbnail?.contents) ?? fb.thumbnail ?? null,
       ...(it.item_type === "video" ? { video: true } : {}),
+      ...(explicit ? { explicit: true } : {}),
     };
   }
   /** A row from the up-next / radio panel (PlaylistPanelVideo). */
@@ -524,10 +526,12 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
   const ATTEMPTS = [["VISIONOS", "anon"], ["VISIONOS", "renew"], ["VISIONOS", "renew"], ["IOS", "anon"], ["ANDROID_VR", "anon"]];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function serves(url, size) {
-    const st = await probe(url, 0, 1);
+    // Start and end checks are independent; run them together so a healthy address is validated in one
+    // network round trip instead of two serial ones. The end check catches degraded clients that only serve ~1 MiB.
+    const end = size > 1200000 ? probe(url, size - 2, size - 1) : Promise.resolve(200);
+    const [st, endSt] = await Promise.all([probe(url, 0, 1), end]);
     if (st !== 200 && st !== 206) return st;
-    if (!(size > 1200000)) return st;
-    return probe(url, size - 2, size - 1);                    // the end of the song, well past the ~1 MiB a degraded address serves
+    return endSt;
   }
   async function resolveStream(id, quality = "high", fresh = false) {
     const key = `${id}:${quality}`, hit = streams.get(key);
