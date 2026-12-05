@@ -89,3 +89,45 @@ struct TrackTests {
         #expect(Track(try raw(#"{"videoId":"abcdefghijk","title":""}"#)) == nil)
     }
 }
+
+@Suite("Imported song matching")
+struct ImportMatchingTests {
+    private func track(_ id: String, _ title: String, _ artist: String, seconds: Int = 200, video: Bool? = nil) -> Track {
+        Track(id: id, title: title, artist: artist, seconds: seconds, video: video)
+    }
+
+    @Test func sameArtistWithTheWrongTitleIsNotConfident() {
+        let wrong = track("wrongwrong1", "ليه بنخبي و مش بنقول", "TUL8TE")
+        let result = ImportSongMatch.rank([wrong], title: "Ba2eena Ghorab", artist: "TUL8TE", seconds: 188)
+        #expect(result.confident == false)
+        #expect(result.tracks.count == 1)                       // still available as a manual alternative
+    }
+
+    @Test func confidentYouTubeVideoCanBeUsedWhenNoSongExists() {
+        let wrongSong = track("wrongwrong2", "Another Song", "TUL8TE")
+        let video = track("videoid1234", "Ba2eena Ghorab", "TUL8TE", seconds: 188, video: true)
+        let result = ImportSongMatch.rank([wrongSong, video], title: "Ba2eena Ghorab", artist: "TUL8TE", seconds: 188)
+        #expect(result.confident)
+        #expect(result.tracks.first?.id == "videoid1234")
+    }
+
+    @Test func correctSongBeatsSameArtistFallback() {
+        let wrong = track("wrongwrong3", "Another Song", "Neon Harbor")
+        let right = track("rightright1", "Midnight Drive", "Neon Harbor")
+        let result = ImportSongMatch.rank([wrong, right], title: "Midnight Drive", artist: "Neon Harbor", seconds: nil)
+        #expect(result.confident)
+        #expect(result.tracks.first?.id == "rightright1")
+    }
+
+    @Test func importedSpotifyQueriesAreNotLimitedToSixty() {
+        let imported = (1...65).map { SongQuery(title: "Song \($0)", artist: "Artist") }
+        #expect(SearchListView.queries(text: "", imported: imported).count == 65)
+    }
+
+    @Test func plainLinesKeepTitleAndArtistSeparate() {
+        let q = ListParser.parseDetailed("Midnight Drive - Neon Harbor")
+        #expect(q.first?.title == "Midnight Drive")
+        #expect(q.first?.artist == "Neon Harbor")
+        #expect(q.first?.text == "Midnight Drive Neon Harbor")
+    }
+}

@@ -1,5 +1,47 @@
 import SwiftUI
 
+/// Ranks YouTube Music songs and YouTube videos for an imported line. Artist similarity alone is never enough:
+/// the candidate title must overlap the requested title before it can be selected automatically.
+enum ImportSongMatch {
+    private static func tokens(_ s: String) -> Set<String> {
+        Set(SongMatch.normalize(s).split(separator: " ").map(String.init).filter { $0.count > 1 })
+    }
+
+    private static func similarity(_ a: String, _ b: String) -> Double {
+        let an = SongMatch.normalize(a), bn = SongMatch.normalize(b)
+        guard !an.isEmpty, !bn.isEmpty else { return 0 }
+        if an == bn { return 1 }
+        let at = tokens(a), bt = tokens(b)
+        guard !at.isEmpty, !bt.isEmpty else { return 0 }
+        return Double(at.intersection(bt).count) / Double(min(at.count, bt.count))
+    }
+
+    static func assessment(_ candidate: Track, title: String, artist: String, seconds: Int?) -> (score: Double, title: Double, artist: Double) {
+        let ts = similarity(candidate.title, title)
+        let ars = artist.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : similarity(candidate.artist, artist)
+        var score = ts * 6 + ars * 2.5
+        if let seconds, abs(candidate.seconds - seconds) <= 8 { score += 0.5 }
+        else if let seconds, abs(candidate.seconds - seconds) <= 20 { score += 0.25 }
+        if candidate.video == true { score -= 0.15 }       // prefer the song object only as a tie-breaker; videos remain valid fallbacks
+        return (score, ts, ars)
+    }
+
+    static func confident(title: Double, artist: Double, requestedArtist: String) -> Bool {
+        title >= 0.55 && (requestedArtist.trimmingCharacters(in: .whitespaces).isEmpty || artist >= 0.35 || title >= 0.9)
+    }
+
+    static func rank(_ hits: [Track], title: String, artist: String, seconds: Int?) -> (tracks: [Track], confident: Bool) {
+        let scored = hits.enumerated().map { index, hit in
+            (hit: hit, index: index, result: assessment(hit, title: title, artist: artist, seconds: seconds))
+        }.sorted {
+            if $0.result.score != $1.result.score { return $0.result.score > $1.result.score }
+            return $0.index < $1.index
+        }
+        guard let best = scored.first else { return ([], false) }
+        return (scored.map { $0.hit }, confident(title: best.result.title, artist: best.result.artist, requestedArtist: artist))
+    }
+}
+
 /// Search a list: paste several songs, check the best match for each line, then play them, queue them or save them as a playlist.
 struct SearchListView: View {
     @Environment(EngineHost.self) private var engine
@@ -9,9 +51,11 @@ struct SearchListView: View {
     private struct Row: Identifiable {
         let id = UUID()
         let query: String
+        let parsed: SongQuery
         var hits: [Track] = []
         var pick = 0
         var skip = false
+        var confident = true
         var chosen: Track? { hits.indices.contains(pick) && !skip ? hits[pick] : nil }
     }
 
@@ -21,15 +65,17 @@ struct SearchListView: View {
     @State private var progress = 0
     @State private var name: String
     @State private var autoStarted = false
-    private let maxLines = 60
+    private let maxLines = 500
     private let title: String
     private let autoStart: Bool
+    private let importedQueries: [SongQuery]?
 
-    init(initialText: String = "", playlistName: String = "", navigationTitle: String = "Search a list", autoStart: Bool = false) {
+    init(initialText: String = "", playlistName: String = "", navigationTitle: String = "Search a list", autoStart: Bool = false, importedTracks: [SpotifyTrack]? = nil) {
         _text = State(initialValue: initialText)
         _name = State(initialValue: playlistName)
         self.title = navigationTitle
         self.autoStart = autoStart
+        self.importedQueries = importedTracks?.map { SongQuery(title: $0.title, artist: $0.artist, seconds: $0.seconds) }
     }
 
     private var chosen: [Track] { rows.compactMap { $0.chosen } }
@@ -70,7 +116,7 @@ struct SearchListView: View {
             }
             .buttonStyle(.plain)
             .disabled(parse(text).isEmpty)
-            Text("Each line is searched on YouTube Music and you check the best match before anything plays. Up to \(maxLines) songs.")
+            Text("Each line is matched against YouTube Music first, then YouTube videos when needed. You check the best match before anything plays. Up to \(maxLines) manual songs.")
                 .font(.caption).foregroundStyle(Theme.muted)
             Spacer()
         }
@@ -146,6 +192,9 @@ struct SearchListView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.title).font(.ar(t.title, .body, .semibold)).lineLimit(1)
                     Text("\(t.artist) · for “\(r.query)”").font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                    if !r.confident {
+                        Text("No confident match — tap + only if this is the right song").font(.caption2).foregroundStyle(Color.orange).lineLimit(1)
+                    }
                 }
                 Spacer()
                 if r.hits.count > 1 {
@@ -159,27 +208,35 @@ struct SearchListView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.muted)
             }
-            .opacity(r.skip ? 0.4 : 1)
+            .opacity(r.skip ? (r.confident ? 0.4 : 0.85) : 1)
         }
     }
 
+    static func queries(text: String, imported: [SongQuery]?, manualLimit: Int = 500) -> [SongQuery] {
+        imported ?? Array(ListParser.parseDetailed(text).prefix(manualLimit))
+    }
+
     private func search() async {
-        let qs = Array(parse(text).prefix(maxLines))
-        rows = qs.map { Row(query: $0) }
+        let queries = Self.queries(text: text, imported: importedQueries, manualLimit: maxLines)
+        rows = queries.map { Row(query: $0.text, parsed: $0) }
         progress = 0
         phase = 1
         let eng = engine
         var i = 0
-        while i < qs.count {                                   // three searches at a time
-            let batch = Array(i..<min(i + 3, qs.count))
+        while i < queries.count {                              // four searches at a time
+            let batch = Array(i..<min(i + 4, queries.count))
             await withTaskGroup(of: (Int, [Track]).self) { group in
-                for j in batch { group.addTask { (j, (try? await eng.search(qs[j])) ?? []) } }
+                for j in batch { group.addTask { (j, (try? await eng.search(queries[j].text)) ?? []) } }
                 for await (j, hits) in group {
-                    rows[j].hits = Array(hits.prefix(4))
+                    let q = queries[j]
+                    let ranked = ImportSongMatch.rank(hits, title: q.title, artist: q.artist, seconds: q.seconds)
+                    rows[j].hits = Array(ranked.tracks.prefix(4))
+                    rows[j].confident = ranked.confident
+                    rows[j].skip = !ranked.confident
                     progress += 1
                 }
             }
-            i += 3
+            i += 4
         }
         phase = 2
     }

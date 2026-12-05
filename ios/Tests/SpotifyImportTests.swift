@@ -17,4 +17,14 @@ struct SpotifyImportTests {
         #expect(playlist.trackCount == 2)
         #expect(playlist.lines == ["Midnight Drive - Neon Harbor", "Slow Burn - The Quiet Hours"])
     }
+    @Test func embedParsingKeepsMoreThanSixtySongs() throws {
+        let rows = (1...65).map { #"{"uri":"spotify:track:abcdefghij\#($0)","title":"Song \#($0)","subtitle":"Artist","duration":180000}"# }.joined(separator: ",")
+        let json = #"{"props":{"pageProps":{"state":{"data":{"entity":{"type":"playlist","title":"Large","trackList":[\#(rows)]}}}}}}"#
+        let html = #"<html><script id="__NEXT_DATA__" type="application/json">"# + json + #"</script></html>"#
+        let playlist = try SpotifyImporter.parse(html, fallbackID: "abc")
+        #expect(playlist.trackCount == 65)
+        #expect(playlist.lines.count == 65)
+        #expect(playlist.lines.last == "Song 65 - Artist")
+    }
+
 }
