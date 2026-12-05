@@ -16,13 +16,15 @@ enum ImportSongMatch {
         return Double(at.intersection(bt).count) / Double(min(at.count, bt.count))
     }
 
-    static func assessment(_ candidate: Track, title: String, artist: String, seconds: Int?) -> (score: Double, title: Double, artist: Double) {
+    static func assessment(_ candidate: Track, title: String, artist: String, seconds: Int?, explicit: Bool? = nil) -> (score: Double, title: Double, artist: Double) {
         let ts = similarity(candidate.title, title)
         let ars = artist.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : similarity(candidate.artist, artist)
         var score = ts * 6 + ars * 2.5
         if let seconds, abs(candidate.seconds - seconds) <= 8 { score += 0.5 }
         else if let seconds, abs(candidate.seconds - seconds) <= 20 { score += 0.25 }
         if candidate.video == true { score -= 0.15 }       // prefer the song object only as a tie-breaker; videos remain valid fallbacks
+        if explicit == true, candidate.explicit == true { score += 0.8 }
+        if explicit == false, candidate.explicit == true { score -= 0.8 }
         return (score, ts, ars)
     }
 
@@ -30,9 +32,9 @@ enum ImportSongMatch {
         title >= 0.55 && (requestedArtist.trimmingCharacters(in: .whitespaces).isEmpty || artist >= 0.35 || title >= 0.9)
     }
 
-    static func rank(_ hits: [Track], title: String, artist: String, seconds: Int?) -> (tracks: [Track], confident: Bool) {
+    static func rank(_ hits: [Track], title: String, artist: String, seconds: Int?, explicit: Bool? = nil) -> (tracks: [Track], confident: Bool) {
         let scored = hits.enumerated().map { index, hit in
-            (hit: hit, index: index, result: assessment(hit, title: title, artist: artist, seconds: seconds))
+            (hit: hit, index: index, result: assessment(hit, title: title, artist: artist, seconds: seconds, explicit: explicit))
         }.sorted {
             if $0.result.score != $1.result.score { return $0.result.score > $1.result.score }
             return $0.index < $1.index
@@ -75,7 +77,7 @@ struct SearchListView: View {
         _name = State(initialValue: playlistName)
         self.title = navigationTitle
         self.autoStart = autoStart
-        self.importedQueries = importedTracks?.map { SongQuery(title: $0.title, artist: $0.artist, seconds: $0.seconds) }
+        self.importedQueries = importedTracks?.map { SongQuery(title: $0.title, artist: $0.artist, seconds: $0.seconds, explicit: $0.explicit) }
     }
 
     private var chosen: [Track] { rows.compactMap { $0.chosen } }
@@ -190,7 +192,14 @@ struct SearchListView: View {
             HStack(spacing: 12) {
                 Cover(track: t, radius: 8, px: 150).frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(t.title).font(.ar(t.title, .body, .semibold)).lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(t.title).font(.ar(t.title, .body, .semibold)).lineLimit(1)
+                        if t.explicit == true {
+                            Text("E").font(.system(size: 8, weight: .bold)).padding(.horizontal, 3).padding(.vertical, 1)
+                                .background(Theme.muted.opacity(0.3), in: RoundedRectangle(cornerRadius: 2, style: .continuous))
+                                .fixedSize()
+                        }
+                    }
                     Text("\(t.artist) · for “\(r.query)”").font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
                     if !r.confident {
                         Text("No confident match — tap + only if this is the right song").font(.caption2).foregroundStyle(Color.orange).lineLimit(1)
@@ -226,10 +235,25 @@ struct SearchListView: View {
         while i < queries.count {                              // four searches at a time
             let batch = Array(i..<min(i + 4, queries.count))
             await withTaskGroup(of: (Int, [Track]).self) { group in
-                for j in batch { group.addTask { (j, (try? await eng.search(queries[j].text)) ?? []) } }
+                for j in batch {
+                    group.addTask {
+                        let q = queries[j]
+                        var hits = (try? await eng.search(q.text)) ?? []
+                        // Explicit Spotify rows deserve one broader retry when the first result is not marked
+                        // explicit: the long "feat." query can surface a clean edit and hide the album version.
+                        if q.explicit == true {
+                            let first = ImportSongMatch.rank(hits, title: q.title, artist: q.artist, seconds: q.seconds, explicit: q.explicit).tracks.first
+                            if first?.explicit != true, q.alternateText != q.text, let extra = try? await eng.search(q.alternateText) {
+                                var seen = Set(hits.map { $0.id })
+                                hits.append(contentsOf: extra.filter { seen.insert($0.id).inserted })
+                            }
+                        }
+                        return (j, hits)
+                    }
+                }
                 for await (j, hits) in group {
                     let q = queries[j]
-                    let ranked = ImportSongMatch.rank(hits, title: q.title, artist: q.artist, seconds: q.seconds)
+                    let ranked = ImportSongMatch.rank(hits, title: q.title, artist: q.artist, seconds: q.seconds, explicit: q.explicit)
                     rows[j].hits = Array(ranked.tracks.prefix(4))
                     rows[j].confident = ranked.confident
                     rows[j].skip = !ranked.confident

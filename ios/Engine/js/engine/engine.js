@@ -88,6 +88,7 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
       }
     }
     if (!artists.length && fb.artists) { artists = fb.artists; artistIds = fb.artistIds || []; }
+    const explicit = (it.badges || []).some((b) => b.icon_type === "MUSIC_EXPLICIT_BADGE" || /explicit/i.test(b.accessibility?.accessibility_data?.label || b.label || ""));
     return {
       videoId: id,
       title: T(it.title) || T(it.flex_columns?.[0]?.title),
@@ -97,6 +98,7 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
       duration: it.duration?.text ?? null,
       thumbnail: last(it.thumbnails) ?? last(it.thumbnail?.contents) ?? fb.thumbnail ?? null,
       ...(it.item_type === "video" ? { video: true } : {}),
+      ...(explicit ? { explicit: true } : {}),
     };
   }
   /** A row from the up-next / radio panel (PlaylistPanelVideo). */

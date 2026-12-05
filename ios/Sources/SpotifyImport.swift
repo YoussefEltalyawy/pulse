@@ -5,12 +5,13 @@ struct SpotifyTrack: Equatable {
     let title: String
     let artist: String
     let seconds: Int?
+    let explicit: Bool?
     let position: Int
 
     var line: String { [title, artist].filter { !$0.isEmpty }.joined(separator: " - ") }
 
     func at(position: Int) -> SpotifyTrack {
-        SpotifyTrack(id: id, title: title, artist: artist, seconds: seconds, position: position)
+        SpotifyTrack(id: id, title: title, artist: artist, seconds: seconds, explicit: explicit, position: position)
     }
 }
 
@@ -120,7 +121,7 @@ enum SpotifyImporter {
             let named = ((row["artists"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }.joined(separator: ", ")
             let artist = nonEmpty(row["subtitle"] as? String) ?? named
             let ms = row["duration"] as? Int
-            return SpotifyTrack(id: id, title: title, artist: artist, seconds: ms.map { $0 / 1000 }, position: index + 1)
+            return SpotifyTrack(id: id, title: title, artist: artist, seconds: ms.map { $0 / 1000 }, explicit: row["isExplicit"] as? Bool, position: index + 1)
         }
         guard !tracks.isEmpty else { throw failure("No public songs were found at this link.") }
         let title = nonEmpty(entity["title"] as? String) ?? nonEmpty(entity["name"] as? String) ?? "Spotify playlist"
@@ -164,7 +165,7 @@ enum SpotifyImporter {
                               let html = try? await Self.fetchString(url),
                               let page = try? Self.parseEmbed(html, fallbackID: id),
                               var track = page.tracks.first else { return nil }
-                        track = SpotifyTrack(id: id, title: track.title, artist: track.artist, seconds: track.seconds, position: 0)
+                        track = SpotifyTrack(id: id, title: track.title, artist: track.artist, seconds: track.seconds, explicit: track.explicit, position: 0)
                         return track
                     }
                 }

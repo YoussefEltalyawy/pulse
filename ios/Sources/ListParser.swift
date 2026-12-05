@@ -4,8 +4,18 @@ struct SongQuery: Equatable {
     let title: String
     let artist: String
     var seconds: Int? = nil
+    var explicit: Bool? = nil
 
     var text: String { [title, artist].filter { !$0.isEmpty }.joined(separator: " ") }
+
+    /// A less cluttered search form without "(feat. …)" / bracketed version text. YouTube sometimes
+    /// treats the long form as a different clean edit, while this form finds the main album version.
+    var alternateText: String {
+        let t = title.replacingOccurrences(of: "\\s*[\\(\\[][^\\)\\]]*[\\)\\]]", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return [t, artist].filter { !$0.isEmpty }.joined(separator: " ")
+    }
 }
 
 /// Turns pasted text (one song per line, or a CSV exported from another app) into search queries.

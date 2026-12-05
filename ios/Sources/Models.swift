@@ -8,6 +8,7 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
     var thumbnail: URL? = nil
     var album: String? = nil
     var video: Bool? = nil     // a music video rather than a song
+    var explicit: Bool? = nil  // true only when YouTube marks it explicit; nil means unknown
 
     /// Colours used behind (or instead of) the cover.
     var colors: [Color] {
@@ -17,7 +18,7 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
     }
     var art: LinearGradient { LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing) }
 
-    init(id: String, title: String, artist: String, seconds: Int, thumbnail: URL? = nil, album: String? = nil, video: Bool? = nil) {
+    init(id: String, title: String, artist: String, seconds: Int, thumbnail: URL? = nil, album: String? = nil, video: Bool? = nil, explicit: Bool? = nil) {
         self.id = id
         self.title = title
         self.artist = artist
@@ -25,6 +26,7 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
         self.thumbnail = thumbnail
         self.album = album
         self.video = video
+        self.explicit = explicit
     }
 
     /// From the engine's JSON ("3:45" durations, a Google image address for the cover).
@@ -32,7 +34,7 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
         guard let title = r.title, !title.isEmpty else { return nil }
         var secs = 0
         for part in (r.duration ?? "").split(separator: ":") { secs = secs * 60 + (Int(part) ?? 0) }
-        self.init(id: r.videoId, title: title, artist: (r.artists ?? []).joined(separator: ", "), seconds: secs > 0 ? secs : 200, thumbnail: sizedURL(r.thumbnail, 400), album: r.album, video: r.video)
+        self.init(id: r.videoId, title: title, artist: (r.artists ?? []).joined(separator: ", "), seconds: secs > 0 ? secs : 200, thumbnail: sizedURL(r.thumbnail, 400), album: r.album, video: r.video, explicit: r.explicit)
     }
 }
 

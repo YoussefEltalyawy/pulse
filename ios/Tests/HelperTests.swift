@@ -92,8 +92,8 @@ struct TrackTests {
 
 @Suite("Imported song matching")
 struct ImportMatchingTests {
-    private func track(_ id: String, _ title: String, _ artist: String, seconds: Int = 200, video: Bool? = nil) -> Track {
-        Track(id: id, title: title, artist: artist, seconds: seconds, video: video)
+    private func track(_ id: String, _ title: String, _ artist: String, seconds: Int = 200, video: Bool? = nil, explicit: Bool? = nil) -> Track {
+        Track(id: id, title: title, artist: artist, seconds: seconds, video: video, explicit: explicit)
     }
 
     @Test func sameArtistWithTheWrongTitleIsNotConfident() {
@@ -117,6 +117,32 @@ struct ImportMatchingTests {
         let result = ImportSongMatch.rank([wrong, right], title: "Midnight Drive", artist: "Neon Harbor", seconds: nil)
         #expect(result.confident)
         #expect(result.tracks.first?.id == "rightright1")
+    }
+
+
+    @Test func explicitSpotifyTracksPreferExplicitYouTubeMatches() {
+        let unknown = track("unknown0001", "Midnight Drive", "Neon Harbor")
+        let explicit = track("explicit001", "Midnight Drive", "Neon Harbor", explicit: true)
+        let result = ImportSongMatch.rank([unknown, explicit], title: "Midnight Drive", artist: "Neon Harbor", seconds: nil, explicit: true)
+        #expect(result.tracks.first?.id == "explicit001")
+    }
+
+    @Test func cleanSpotifyTracksDepreferExplicitYouTubeMatches() {
+        let explicit = track("explicit002", "Midnight Drive", "Neon Harbor", explicit: true)
+        let unknown = track("unknown0002", "Midnight Drive", "Neon Harbor")
+        let result = ImportSongMatch.rank([explicit, unknown], title: "Midnight Drive", artist: "Neon Harbor", seconds: nil, explicit: false)
+        #expect(result.tracks.first?.id == "unknown0002")
+    }
+
+    @Test func rawTracksDecodeYouTubeExplicitBadges() throws {
+        let r = try JSONDecoder().decode(RawTrack.self, from: Data(#"{"videoId":"abcdefghijk","title":"T","explicit":true}"#.utf8))
+        #expect(Track(r)?.explicit == true)
+    }
+
+
+    @Test func alternateQueriesDropFeaturedVersionClutter() {
+        let q = SongQuery(title: "B's On The Table (feat. 21 Savage)", artist: "Drake, 21 Savage")
+        #expect(q.alternateText == "B's On The Table Drake, 21 Savage")
     }
 
     @Test func importedSpotifyQueriesAreNotLimitedToSixty() {
