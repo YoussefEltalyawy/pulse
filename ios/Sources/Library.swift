@@ -145,6 +145,28 @@ final class Library {
         save()
         return true
     }
+
+    /// Replaces one version of a song everywhere the library references it, preserving positions and
+    /// avoiding duplicates when the replacement was already saved separately.
+    @discardableResult
+    func replaceTrack(_ oldID: String, with replacement: Track) -> Bool {
+        var changed = false
+        func swap(_ arr: inout [Track]) {
+            var seen = Set<String>()
+            arr = arr.compactMap { t in
+                let next = t.id == oldID ? replacement : t
+                if next.id != t.id { changed = true }
+                return seen.insert(next.id).inserted ? next : nil
+            }
+        }
+        swap(&likes)
+        swap(&history)
+        swap(&dislikes)
+        for i in playlists.indices { swap(&playlists[i].tracks) }
+        if changed { save() }
+        return changed
+    }
+
     func remove(_ t: Track, from id: UUID) {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
         playlists[i].tracks.removeAll { $0.id == t.id }

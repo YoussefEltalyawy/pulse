@@ -140,6 +140,23 @@ struct ImportMatchingTests {
     }
 
 
+
+    @Test func explicitVariantReplacesTheSameCleanVersion() {
+        UserDefaults.standard.set(true, forKey: "preferExplicit")
+        let clean = Track(id: "clean000001", title: "Midnight Drive", artist: "Neon Harbor", seconds: 200)
+        let explicit = Track(id: "explicit001", title: "Midnight Drive", artist: "Neon Harbor", seconds: 200, explicit: true)
+        let out = ExplicitPreference.dedupe([clean, explicit])
+        #expect(out.map(\.id) == ["explicit001"])
+    }
+
+    @Test func explicitDeduplicationCanBeTurnedOff() {
+        UserDefaults.standard.set(false, forKey: "preferExplicit")
+        defer { UserDefaults.standard.set(true, forKey: "preferExplicit") }
+        let clean = Track(id: "clean000002", title: "Midnight Drive", artist: "Neon Harbor", seconds: 200)
+        let explicit = Track(id: "explicit002", title: "Midnight Drive", artist: "Neon Harbor", seconds: 200, explicit: true)
+        #expect(ExplicitPreference.dedupe([clean, explicit]).count == 2)
+    }
+
     @Test func alternateQueriesDropFeaturedVersionClutter() {
         let q = SongQuery(title: "B's On The Table (feat. 21 Savage)", artist: "Drake, 21 Savage")
         #expect(q.alternateText == "B's On The Table Drake, 21 Savage")

@@ -194,11 +194,7 @@ struct SearchListView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
                         Text(t.title).font(.ar(t.title, .body, .semibold)).lineLimit(1)
-                        if t.explicit == true {
-                            Text("E").font(.system(size: 8, weight: .bold)).padding(.horizontal, 3).padding(.vertical, 1)
-                                .background(Theme.muted.opacity(0.3), in: RoundedRectangle(cornerRadius: 2, style: .continuous))
-                                .fixedSize()
-                        }
+                        if t.explicit == true { ExplicitBadge() }
                     }
                     Text("\(t.artist) · for “\(r.query)”").font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
                     if !r.confident {

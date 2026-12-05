@@ -88,6 +88,7 @@ final class PlayerModel {
     private var manualIDs: [String] = []                // songs added with Play next/Add to queue, in the order they should play
     private var saveTasks: [String: Task<Void, Never>] = [:]
     private var cancelledDownloads = Set<String>()
+    private var explicitUpgradeRunning = false
     /// The contiguous block of manually queued songs after the current song (Spotify's "Next in queue").
     var manualCount: Int {
         var count = 0, i = index + 1
@@ -163,6 +164,10 @@ final class PlayerModel {
             .store(in: &bag)
         setupRemote()
         restore()
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            self?.upgradeExplicitVersions()
+        }
     }
 
     // MARK: choosing what plays
@@ -385,7 +390,7 @@ final class PlayerModel {
         let info = try await engine.stream(t.id, quality: downloadQuality)
         let tmp = try await download(info, t, quiet: true)
         let secs = info.approxMs.map { $0 / 1000 } ?? t.seconds        // the real length, so a saved copy plays right
-        let saved = Track(id: t.id, title: t.title, artist: t.artist, seconds: secs, thumbnail: t.thumbnail, album: t.album, video: t.video)
+        let saved = Track(id: t.id, title: t.title, artist: t.artist, seconds: secs, thumbnail: t.thumbnail, album: t.album, video: t.video, explicit: t.explicit)
         try downloads.adopt(tmp, track: saved)
     }
     /// Makes a tagged .m4a (title, artist, album, cover) and opens the share sheet, where "Save to Files" is one of the actions.
@@ -734,6 +739,113 @@ final class PlayerModel {
                   let file = try? await self.download(info, n, quiet: true) else { return nil }
             return (file, info)
         })
+    }
+
+
+    // MARK: explicit versions
+
+    /// Finds an explicitly marked copy of the same recording. Title confidence is mandatory; artist and
+    /// duration protect against same-titled covers or remixes.
+    private func explicitCounterpart(for t: Track) async throws -> Track? {
+        let q = SongQuery(title: t.title, artist: t.artist, seconds: t.seconds, explicit: true)
+        var queries = [q.text]
+        if q.alternateText != q.text { queries.append(q.alternateText) }
+        var hits: [Track] = []
+        var seen = Set<String>()
+        var searchWorked = false
+        for query in queries {
+            if let found = try? await engine.search(query) {
+                searchWorked = true
+                for hit in found where seen.insert(hit.id).inserted { hits.append(hit) }
+            }
+        }
+        guard searchWorked else { throw URLError(.networkConnectionLost) }
+        let explicitHits = hits.filter { $0.explicit == true && $0.id != t.id }
+        guard !explicitHits.isEmpty else { return nil }
+        let ranked = ImportSongMatch.rank(explicitHits, title: t.title, artist: t.artist, seconds: t.seconds, explicit: true)
+        guard ranked.confident, let best = ranked.tracks.first else { return nil }
+        guard abs(best.seconds - t.seconds) <= 12 else { return nil }
+        return best
+    }
+
+    /// Upgrades existing library, queue and downloaded songs to explicit variants where YouTube exposes one.
+    /// Runs automatically once for the current library shape after startup, and immediately when the setting is switched on.
+    func upgradeExplicitVersions(manual: Bool = false) {
+        guard ExplicitPreference.enabled else { if manual { flash("Explicit versions are off") }; return }
+        guard !explicitUpgradeRunning else { return }
+
+        var candidates: [Track] = []
+        var seen = Set<String>()
+        for t in lib.playlists.flatMap(\.tracks) + downloads.tracks + queue + lib.likes + lib.history {
+            guard t.explicit != true, !t.isLocalFile, t.id.count >= 11, seen.insert(t.id).inserted else { continue }
+            candidates.append(t)
+        }
+        guard !candidates.isEmpty else { if manual { flash("Everything already uses explicit versions") }; return }
+
+        let signature = candidates.map { $0.id }.sorted().joined(separator: ",")
+        guard manual || UserDefaults.standard.string(forKey: "explicitScan") != signature else { return }
+        explicitUpgradeRunning = true
+        if manual { flash("Checking songs for explicit versions…") }
+
+        Task {
+            var replacements: [String: (old: Track, new: Track)] = [:]
+            var searchFailed = false
+            var scanIndex = 0
+            while scanIndex < candidates.count {                     // three lookups at a time
+                let batch = Array(candidates[scanIndex..<min(scanIndex + 3, candidates.count)])
+                await withTaskGroup(of: (Track, Track?, Bool).self) { group in
+                    for old in batch {
+                        group.addTask {
+                            do { return (old, try await self.explicitCounterpart(for: old), false) }
+                            catch { return (old, nil, true) }
+                        }
+                    }
+                    for await (old, found, failed) in group {
+                        if let found { replacements[old.id] = (old, found) }
+                        if failed { searchFailed = true }
+                    }
+                }
+                scanIndex += 3
+            }
+
+            guard ExplicitPreference.enabled else { explicitUpgradeRunning = false; return }
+
+            // Downloads must be replaced before their library references change; if a replacement download
+            // fails, the old offline copy and its references stay untouched.
+            var usable: [String: (old: Track, new: Track)] = [:]
+            var downloadReplaced = Set<String>()
+            for (oldID, pair) in replacements {
+                guard downloads.has(oldID) else { usable[oldID] = pair; continue }
+                guard dlProgress[oldID] == nil else { continue }
+                do {
+                    if !downloads.has(pair.new.id) { try await saveOfflineNow(pair.new) }
+                    downloads.remove(pair.old)
+                    downloadReplaced.insert(oldID)
+                    usable[oldID] = pair
+                } catch {
+                    // Keep the playable non-explicit offline copy rather than leaving the song unavailable offline.
+                }
+            }
+
+            var changed = 0
+            for (oldID, pair) in usable {
+                var touched = downloadReplaced.contains(oldID)
+                touched = lib.replaceTrack(oldID, with: pair.new) || touched
+                for i in queue.indices where i != index && queue[i].id == oldID {
+                    queue[i] = pair.new
+                    touched = true
+                }
+                for i in orderBackup.indices where orderBackup[i].id == oldID { orderBackup[i] = pair.new }
+                manualIDs = manualIDs.map { $0 == oldID ? pair.new.id : $0 }
+                if touched { changed += 1 }
+            }
+            if changed > 0 { saveState(force: true) }
+            if !searchFailed { UserDefaults.standard.set(signature, forKey: "explicitScan") }
+            explicitUpgradeRunning = false
+            if manual || changed > 0 {
+                flash(changed == 0 ? "No explicit versions found" : "Updated \(changed) song\(changed == 1 ? "" : "s") to explicit versions")
+            }
+        }
     }
 
     // MARK: remembering what was playing

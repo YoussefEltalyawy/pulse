@@ -38,6 +38,48 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
     }
 }
 
+
+
+
+
+/// The small explicit-content marker shown beside songs that YouTube marks explicit.
+struct ExplicitBadge: View {
+    var body: some View {
+        Text("E")
+            .font(.system(size: 8, weight: .bold))
+            .padding(.horizontal, 3)
+            .padding(.vertical, 1)
+            .background(Theme.muted.opacity(0.3), in: RoundedRectangle(cornerRadius: 2, style: .continuous))
+            .fixedSize()
+    }
+}
+
+/// Global explicit-version preference. YouTube does not mark every clean edit, so a missing flag means
+/// "unknown"; when both variants are present the explicitly marked one wins.
+enum ExplicitPreference {
+    static var enabled: Bool { UserDefaults.standard.object(forKey: "preferExplicit") == nil || UserDefaults.standard.bool(forKey: "preferExplicit") }
+
+    private static func sameVersion(_ a: Track, _ b: Track) -> Bool {
+        SongMatch.normalize(a.title) == SongMatch.normalize(b.title)
+            && SongMatch.normalize(a.artist) == SongMatch.normalize(b.artist)
+            && abs(a.seconds - b.seconds) <= 10
+    }
+
+    /// Removes clean/unknown duplicates when the same song also has an explicitly marked version.
+    static func dedupe(_ tracks: [Track]) -> [Track] {
+        guard enabled else { return tracks }
+        var out: [Track] = []
+        for t in tracks {
+            if let i = out.firstIndex(where: { sameVersion($0, t) }) {
+                if t.explicit == true && out[i].explicit != true { out[i] = t }
+            } else {
+                out.append(t)
+            }
+        }
+        return out
+    }
+}
+
 /// A remote image cropped to fill whatever square it is given. (A 16:9 video thumbnail must not widen its parent.)
 struct RemoteSquare: View {
     let url: URL?

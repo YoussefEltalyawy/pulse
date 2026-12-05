@@ -18,6 +18,7 @@ struct TrackRow: View {
                 Text(track.title).font(.ar(track.title, .body)).foregroundStyle(playing ? Theme.accent : Color.primary).lineLimit(1)
                 HStack(spacing: 4) {
                     if track.video == true { Image(systemName: "play.rectangle.fill").font(.caption2) }
+                    if track.explicit == true { ExplicitBadge() }
                     Text(track.artist).font(.ar(track.artist, .subheadline)).lineLimit(1)
                 }
                 .font(.subheadline).foregroundStyle(Theme.muted)
