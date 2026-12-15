@@ -1,5 +1,9 @@
 # Pulse
 
+<p align="center">
+  <img src="docs/icon.png" width="120" alt="Pulse icon">
+</p>
+
 Pulse is a personal, native SwiftUI YouTube Music client for iPhone. It uses the supplied cyan waveform icon and defaults to a bright teal accent (`#00c7d9`, a brighter version of `#008994`).
 
 ## Features
