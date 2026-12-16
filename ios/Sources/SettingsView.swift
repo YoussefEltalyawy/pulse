@@ -15,6 +15,7 @@ struct SettingsView: View {
     @AppStorage("sponsorBlock") private var sponsorBlock = false
     @AppStorage("dynamic") private var dynamicQueue = true
     @AppStorage("ytVideos") private var ytVideos = true
+    @AppStorage("preferExplicit") private var preferExplicit = true
     @AppStorage("quality") private var quality = "high"
     @AppStorage("dlQuality") private var dlQuality = "high"
     @AppStorage("smartDl") private var smartDl = false
@@ -83,10 +84,12 @@ struct SettingsView: View {
                     Toggle("Dynamic queue", isOn: $dynamicQueue)
                     Toggle("Skip non-music parts", isOn: $sponsorBlock)
                     Toggle("Include YouTube videos in search", isOn: $ytVideos)
+                    Toggle("Prefer explicit versions", isOn: $preferExplicit)
+                        .onChange(of: preferExplicit) { _, on in if on { player.upgradeExplicitVersions(manual: true) } }
                 } header: {
                     Text("Playback")
                 } footer: {
-                    Text("Similar songs are added when your queue is about to end. Dynamic queue stops lining up an artist you keep skipping. Skipping uses SponsorBlock to jump over intros, outros and talking in music videos. YouTube videos help with niche songs that are not on YouTube Music.")
+                    Text("Similar songs are added when your queue is about to end. Dynamic queue stops lining up an artist you keep skipping. Skipping uses SponsorBlock to jump over intros, outros and talking in music videos. YouTube videos help with niche songs that are not on YouTube Music. Prefer explicit versions is on by default; Pulse checks existing playlists and downloads for explicit variants and replaces them when a confident match exists.")
                 }
 
                 Section {

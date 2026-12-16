@@ -118,11 +118,11 @@ export function makeFetch(env = {}, opt = {}) {
 }
 
 /** Download a byte range (used for offline saves): resolves to { blob, total, status }. */
-export async function fetchBytes(url, start, end, env = {}) {
+export async function fetchBytes(url, start, end, env = {}, timeout = 30) {
   const range = `bytes=${start}-${end}`;
   const http = nativeHttp();
   if (http) {
-    const r4 = await viaV4({ url, method: "GET", headers: { Range: range, "User-Agent": MOBILE_UA }, binary: true });
+    const r4 = await viaV4({ url, method: "GET", headers: { Range: range, "User-Agent": MOBILE_UA }, binary: true, timeout });
     const res = r4 || await http.request({ url, method: "GET", headers: { Range: range, "User-Agent": MOBILE_UA }, responseType: "blob" });
     const bin = atob(res.data || "");
     const bytes = new Uint8Array(bin.length);
