@@ -34,6 +34,14 @@ jobs:
         with:
           workspaces: desktop/src-tauri
 
+      - name: Fetch Thmanyah Sans (personal-use font, not committed)
+        shell: bash
+        run: |
+          mkdir -p desktop/public/fonts
+          for w in Regular Medium Bold Black; do
+            curl -fsSL -o "desktop/public/fonts/thmanyah-sans-$w.otf" "https://raw.githubusercontent.com/EngDawood/thmanyah-font-web/b2c95f39e8ba89e8b235e9f2ec913ae84adc44f6/fonts/thmanyah-sans/otf/thmanyah-sans-$w.otf" || echo "Font $w unavailable"
+          done
+
       - name: Install frontend dependencies
         working-directory: desktop
         run: npm ci
