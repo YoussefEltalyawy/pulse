@@ -14,3 +14,11 @@ frontend/
 backend/
 ios-app/
 share/
+# desktop, sync-server & build outputs
+node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+sync-server/.wrangler/
+ios/build/
+*.ipa

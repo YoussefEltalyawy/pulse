@@ -9,6 +9,7 @@ private var appVersion: String {
 struct SettingsView: View {
     @Environment(PlayerModel.self) private var player
     @Environment(EngineHost.self) private var engine
+    @Environment(PulseAccountStore.self) private var sync
     @Environment(\.dismiss) private var dismiss
     @AppStorage("theme") private var theme = 0
     @AppStorage("accent") private var accentHex = "#00c7d9"          // a colour, or "art" to follow the cover
@@ -31,6 +32,7 @@ struct SettingsView: View {
     @AppStorage("ytSignedIn") private var signedIn = false
     @AppStorage("ytName") private var accountName = ""
     @State private var showSignIn = false
+    @State private var showPulseAccount = false
     @State private var showTaste = false
     @State private var showSpotify = false
     @State private var report: (title: String, text: String)?
@@ -68,6 +70,34 @@ struct SettingsView: View {
         @Bindable var player = player
         NavigationStack {
             Form {
+                Section {
+                    Button { showPulseAccount = true } label: {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                Circle().fill(Theme.accent.opacity(0.18))
+                                Image(systemName: sync.isSignedIn ? "checkmark.icloud.fill" : "person.crop.circle.badge.plus")
+                                    .foregroundStyle(Theme.accent)
+                            }
+                            .frame(width: 36, height: 36)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(sync.isSignedIn ? (sync.user?.displayName.isEmpty == false ? sync.user!.displayName : (sync.user?.email ?? "Pulse Account")) : "Sign in or create Pulse Account")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Color.primary)
+                                Text(sync.isSignedIn ? (sync.lastSyncedAt.map { "Synced \($0.formatted(.relative(presentation: .named)))" } ?? "Connected") : "Sync likes, playlists, stats & settings with Windows")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.muted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                } header: {
+                    Text("Pulse Account & Sync")
+                }
+
                 Section {
                     TextField("Your name", text: $userName)
                         .textContentType(.givenName)
@@ -243,6 +273,7 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("Done") { dismiss() } } }
             .sheet(isPresented: $showSignIn) { SignInSheet().environment(engine) }
+            .sheet(isPresented: $showPulseAccount) { PulseAccountView().environment(sync).environment(player) }
             .sheet(isPresented: $showTaste) { TasteSheet().environment(engine) }
             .sheet(isPresented: $showSpotify) { SpotifyImportView().environment(player).environment(engine) }
             .sheet(isPresented: Binding(get: { report != nil }, set: { if !$0 { report = nil } })) {

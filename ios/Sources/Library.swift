@@ -14,9 +14,29 @@ private struct LibraryData: Codable {
     var dislikes: [Track]
     var saved: [Coll]
     var playlistUses: [String: Int]
+    var likeTs: [String: Double]
+    var likeDel: [String: Double]
+    var dislikeTs: [String: Double]
+    var dislikeDel: [String: Double]
+    var savedTs: [String: Double]
+    var savedDel: [String: Double]
+    var playlistTs: [String: Double]
+    var playlistDel: [String: Double]
+    var historyTs: [String: Double]
 
-    enum CodingKeys: String, CodingKey { case likes, history, playlists, plays, dislikes, saved, playlistUses }
-    init(likes: [Track], history: [Track], playlists: [Playlist], plays: [PlayEvent], dislikes: [Track], saved: [Coll], playlistUses: [String: Int] = [:]) {
+    enum CodingKeys: String, CodingKey {
+        case likes, history, playlists, plays, dislikes, saved, playlistUses
+        case likeTs, likeDel, dislikeTs, dislikeDel, savedTs, savedDel, playlistTs, playlistDel, historyTs
+    }
+    init(
+        likes: [Track], history: [Track], playlists: [Playlist], plays: [PlayEvent],
+        dislikes: [Track], saved: [Coll], playlistUses: [String: Int] = [:],
+        likeTs: [String: Double] = [:], likeDel: [String: Double] = [:],
+        dislikeTs: [String: Double] = [:], dislikeDel: [String: Double] = [:],
+        savedTs: [String: Double] = [:], savedDel: [String: Double] = [:],
+        playlistTs: [String: Double] = [:], playlistDel: [String: Double] = [:],
+        historyTs: [String: Double] = [:]
+    ) {
         self.likes = likes
         self.history = history
         self.playlists = playlists
@@ -24,6 +44,15 @@ private struct LibraryData: Codable {
         self.dislikes = dislikes
         self.saved = saved
         self.playlistUses = playlistUses
+        self.likeTs = likeTs
+        self.likeDel = likeDel
+        self.dislikeTs = dislikeTs
+        self.dislikeDel = dislikeDel
+        self.savedTs = savedTs
+        self.savedDel = savedDel
+        self.playlistTs = playlistTs
+        self.playlistDel = playlistDel
+        self.historyTs = historyTs
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -34,6 +63,15 @@ private struct LibraryData: Codable {
         dislikes = try c.decodeIfPresent([Track].self, forKey: .dislikes) ?? []
         saved = try c.decodeIfPresent([Coll].self, forKey: .saved) ?? []
         playlistUses = try c.decodeIfPresent([String: Int].self, forKey: .playlistUses) ?? [:]
+        likeTs = try c.decodeIfPresent([String: Double].self, forKey: .likeTs) ?? [:]
+        likeDel = try c.decodeIfPresent([String: Double].self, forKey: .likeDel) ?? [:]
+        dislikeTs = try c.decodeIfPresent([String: Double].self, forKey: .dislikeTs) ?? [:]
+        dislikeDel = try c.decodeIfPresent([String: Double].self, forKey: .dislikeDel) ?? [:]
+        savedTs = try c.decodeIfPresent([String: Double].self, forKey: .savedTs) ?? [:]
+        savedDel = try c.decodeIfPresent([String: Double].self, forKey: .savedDel) ?? [:]
+        playlistTs = try c.decodeIfPresent([String: Double].self, forKey: .playlistTs) ?? [:]
+        playlistDel = try c.decodeIfPresent([String: Double].self, forKey: .playlistDel) ?? [:]
+        historyTs = try c.decodeIfPresent([String: Double].self, forKey: .historyTs) ?? [:]
     }
 }
 
@@ -51,7 +89,21 @@ final class Library {
     private(set) var saved: [Coll] = []
     private(set) var playlistUses: [String: Int] = [:]
 
+    @ObservationIgnored var onMutation: (() -> Void)?
+    @ObservationIgnored private var likeTs: [String: Double] = [:]
+    @ObservationIgnored private var likeDel: [String: Double] = [:]
+    @ObservationIgnored private var dislikeTs: [String: Double] = [:]
+    @ObservationIgnored private var dislikeDel: [String: Double] = [:]
+    @ObservationIgnored private var savedTs: [String: Double] = [:]
+    @ObservationIgnored private var savedDel: [String: Double] = [:]
+    @ObservationIgnored private var playlistTs: [String: Double] = [:]
+    @ObservationIgnored private var playlistDel: [String: Double] = [:]
+    @ObservationIgnored private var historyTs: [String: Double] = [:]
+
     private let file: URL
+
+    private static func nowMs() -> Double { Date().timeIntervalSince1970 * 1000 }
+    private static func collKey(_ c: Coll) -> String { "\(c.kind):\(c.id)" }
 
     /// `file` is only given by tests; the app keeps its library in Application Support.
     init(file override: URL? = nil) {
@@ -69,16 +121,32 @@ final class Library {
             dislikes = l.dislikes
             saved = l.saved
             playlistUses = l.playlistUses
+            likeTs = l.likeTs
+            likeDel = l.likeDel
+            dislikeTs = l.dislikeTs
+            dislikeDel = l.dislikeDel
+            savedTs = l.savedTs
+            savedDel = l.savedDel
+            playlistTs = l.playlistTs
+            playlistDel = l.playlistDel
+            historyTs = l.historyTs
         }
         likedIDs = Set(likes.map { $0.id })
         dislikedIDs = Set(dislikes.map { $0.id })
     }
 
-    private func save() {
+    private func save(notify: Bool = true) {
         likedIDs = Set(likes.map { $0.id })                      // keep the quick lookups in step with the lists
         dislikedIDs = Set(dislikes.map { $0.id })
-        let d = LibraryData(likes: likes, history: history, playlists: playlists, plays: plays, dislikes: dislikes, saved: saved, playlistUses: playlistUses)
+        let d = LibraryData(
+            likes: likes, history: history, playlists: playlists, plays: plays,
+            dislikes: dislikes, saved: saved, playlistUses: playlistUses,
+            likeTs: likeTs, likeDel: likeDel, dislikeTs: dislikeTs, dislikeDel: dislikeDel,
+            savedTs: savedTs, savedDel: savedDel, playlistTs: playlistTs, playlistDel: playlistDel,
+            historyTs: historyTs
+        )
         if let data = try? JSONEncoder().encode(d) { try? data.write(to: file, options: .atomic) }
+        if notify { onMutation?() }
     }
 
     func isLiked(_ t: Track) -> Bool { likedIDs.contains(t.id) }
@@ -88,8 +156,18 @@ final class Library {
     @discardableResult
     func toggleDislike(_ t: Track) -> Bool {
         let now: Bool
-        if isDisliked(t) { dislikes.removeAll { $0.id == t.id }; now = false }
-        else { dislikes.insert(t, at: 0); if dislikes.count > 300 { dislikes.removeLast(dislikes.count - 300) }; now = true }
+        let ts = Self.nowMs()
+        if isDisliked(t) {
+            dislikes.removeAll { $0.id == t.id }
+            dislikeDel[t.id] = ts
+            now = false
+        } else {
+            dislikes.insert(t, at: 0)
+            if dislikes.count > 300 { dislikes.removeLast(dislikes.count - 300) }
+            dislikeTs[t.id] = ts
+            dislikeDel.removeValue(forKey: t.id)
+            now = true
+        }
         save()
         return now
     }
@@ -99,7 +177,18 @@ final class Library {
     @discardableResult
     func toggleSaved(_ c: Coll) -> Bool {
         let now: Bool
-        if isSaved(c) { saved.removeAll { $0.kind == c.kind && $0.id == c.id }; now = false } else { saved.insert(c, at: 0); now = true }
+        let ts = Self.nowMs()
+        let k = Self.collKey(c)
+        if isSaved(c) {
+            saved.removeAll { $0.kind == c.kind && $0.id == c.id }
+            savedDel[k] = ts
+            now = false
+        } else {
+            saved.insert(c, at: 0)
+            savedTs[k] = ts
+            savedDel.removeValue(forKey: k)
+            now = true
+        }
         save()
         return now
     }
@@ -108,7 +197,17 @@ final class Library {
     @discardableResult
     func toggleLike(_ t: Track) -> Bool {
         let now: Bool
-        if isLiked(t) { likes.removeAll { $0.id == t.id }; now = false } else { likes.insert(t, at: 0); now = true }
+        let ts = Self.nowMs()
+        if isLiked(t) {
+            likes.removeAll { $0.id == t.id }
+            likeDel[t.id] = ts
+            now = false
+        } else {
+            likes.insert(t, at: 0)
+            likeTs[t.id] = ts
+            likeDel.removeValue(forKey: t.id)
+            now = true
+        }
         save()
         return now
     }
@@ -116,10 +215,11 @@ final class Library {
     func addHistory(_ t: Track) {
         history.removeAll { $0.id == t.id }
         history.insert(t, at: 0)
+        historyTs[t.id] = Self.nowMs()
         if history.count > 200 { history.removeLast(history.count - 200) }
         save()
     }
-    func clearHistory() { history = []; save() }
+    func clearHistory() { history = []; historyTs = [:]; save() }
     func clearPlays() { plays = []; save() }
 
     /// Called when a song stops playing (finished or skipped) after at least a few seconds.
@@ -134,6 +234,8 @@ final class Library {
         let clean = name.trimmingCharacters(in: .whitespaces)
         let p = Playlist(name: clean.isEmpty ? "New playlist" : clean, tracks: t.map { [$0] } ?? [])
         playlists.insert(p, at: 0)
+        playlistTs[p.id.uuidString] = Self.nowMs()
+        playlistDel.removeValue(forKey: p.id.uuidString)
         save()
         return p
     }
@@ -142,27 +244,35 @@ final class Library {
     func add(_ t: Track, to id: UUID) -> Bool {
         guard let i = playlists.firstIndex(where: { $0.id == id }), !playlists[i].tracks.contains(where: { $0.id == t.id }) else { return false }
         playlists[i].tracks.append(t)
+        playlistTs[id.uuidString] = Self.nowMs()
         save()
         return true
     }
     func remove(_ t: Track, from id: UUID) {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
         playlists[i].tracks.removeAll { $0.id == t.id }
+        playlistTs[id.uuidString] = Self.nowMs()
         save()
     }
     func rename(_ id: UUID, to name: String) {
         let clean = name.trimmingCharacters(in: .whitespaces)
         guard !clean.isEmpty, let i = playlists.firstIndex(where: { $0.id == id }) else { return }
         playlists[i].name = clean
+        playlistTs[id.uuidString] = Self.nowMs()
         save()
     }
-    func deletePlaylist(_ id: UUID) { playlists.removeAll { $0.id == id }; save() }
+    func deletePlaylist(_ id: UUID) {
+        playlists.removeAll { $0.id == id }
+        playlistDel[id.uuidString] = Self.nowMs()
+        save()
+    }
     func playlist(_ id: UUID) -> Playlist? { playlists.first { $0.id == id } }
 
     /// Keeps a manual playlist order when songs are dragged in edit mode.
     func movePlaylistTracks(_ id: UUID, from offsets: IndexSet, to destination: Int) {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
         playlists[i].tracks.move(fromOffsets: offsets, toOffset: destination)
+        playlistTs[id.uuidString] = Self.nowMs()
         save()
     }
 
@@ -319,5 +429,161 @@ extension Library {
         ]
         let file: [String: Any] = ["app": "pulse", "version": 1, "at": ISO8601DateFormatter().string(from: Date()), "data": data]
         return (try? JSONSerialization.data(withJSONObject: file, options: [.prettyPrinted])) ?? Data()
+    }
+}
+
+// MARK: Two-way Pulse Account Sync
+extension Library {
+    func exportSyncDocument(preferences: [String: SyncPrefEntry]) -> SyncDocument {
+        let now = Self.nowMs()
+        var likesOut: [String: SyncTrackEntry] = [:]
+        for (idx, t) in likes.enumerated() {
+            let ts = likeTs[t.id] ?? (now - Double(idx))
+            likesOut[t.id] = SyncTrackEntry(track: SyncTrack(t), updatedAt: ts, deleted: nil)
+        }
+        for (id, delTs) in likeDel where likesOut[id] == nil {
+            let stub = SyncTrack(Track(id: id, title: "", artist: "", seconds: 0))
+            likesOut[id] = SyncTrackEntry(track: stub, updatedAt: delTs, deleted: true)
+        }
+
+        var dislikesOut: [String: SyncTrackEntry] = [:]
+        for (idx, t) in dislikes.enumerated() {
+            let ts = dislikeTs[t.id] ?? (now - Double(idx))
+            dislikesOut[t.id] = SyncTrackEntry(track: SyncTrack(t), updatedAt: ts, deleted: nil)
+        }
+        for (id, delTs) in dislikeDel where dislikesOut[id] == nil {
+            let stub = SyncTrack(Track(id: id, title: "", artist: "", seconds: 0))
+            dislikesOut[id] = SyncTrackEntry(track: stub, updatedAt: delTs, deleted: true)
+        }
+
+        var savedOut: [String: SyncCollEntry] = [:]
+        for (idx, c) in saved.enumerated() {
+            let k = Self.collKey(c)
+            let ts = savedTs[k] ?? (now - Double(idx))
+            savedOut[k] = SyncCollEntry(coll: SyncColl(c), updatedAt: ts, deleted: nil)
+        }
+        for (k, delTs) in savedDel where savedOut[k] == nil {
+            let parts = k.split(separator: ":", maxSplits: 1).map(String.init)
+            let stub = SyncColl(Coll(kind: parts.first ?? "album", id: parts.count > 1 ? parts[1] : k, title: "", subtitle: nil, thumbnail: nil))
+            savedOut[k] = SyncCollEntry(coll: stub, updatedAt: delTs, deleted: true)
+        }
+
+        var playlistsOut: [String: SyncPlaylistEntry] = [:]
+        for (idx, p) in playlists.enumerated() {
+            let pid = p.id.uuidString
+            let ts = playlistTs[pid] ?? (now - Double(idx))
+            playlistsOut[pid] = SyncPlaylistEntry(
+                id: pid,
+                name: p.name,
+                tracks: p.tracks.map(SyncTrack.init),
+                updatedAt: ts,
+                deleted: nil
+            )
+        }
+        for (pid, delTs) in playlistDel where playlistsOut[pid] == nil {
+            playlistsOut[pid] = SyncPlaylistEntry(id: pid, name: "", tracks: [], updatedAt: delTs, deleted: true)
+        }
+
+        let historyOut: [SyncHistoryItem] = history.enumerated().map { idx, t in
+            SyncHistoryItem(track: SyncTrack(t), playedAt: historyTs[t.id] ?? (now - Double(idx * 1000)))
+        }
+        let playsOut: [SyncPlayEvent] = plays.map { p in
+            SyncPlayEvent(id: p.id, title: p.title, artist: p.artist, at: p.at.timeIntervalSince1970 * 1000, secs: p.secs)
+        }
+
+        return SyncDocument(
+            likes: likesOut,
+            dislikes: dislikesOut,
+            saved: savedOut,
+            playlists: playlistsOut,
+            history: historyOut,
+            plays: playsOut,
+            playlistUses: playlistUses,
+            preferences: preferences
+        )
+    }
+
+    func applySyncDocument(_ doc: SyncDocument) {
+        // Likes
+        var activeLikes: [(Track, Double)] = []
+        var newLikeTs: [String: Double] = [:]
+        var newLikeDel: [String: Double] = [:]
+        for (id, entry) in doc.likes {
+            if entry.deleted == true {
+                newLikeDel[id] = entry.updatedAt
+            } else {
+                activeLikes.append((entry.track.toTrack(), entry.updatedAt))
+                newLikeTs[id] = entry.updatedAt
+            }
+        }
+        likes = activeLikes.sorted { $0.1 > $1.1 }.map { $0.0 }
+        likeTs = newLikeTs
+        likeDel = newLikeDel
+
+        // Dislikes
+        var activeDislikes: [(Track, Double)] = []
+        var newDislikeTs: [String: Double] = [:]
+        var newDislikeDel: [String: Double] = [:]
+        for (id, entry) in doc.dislikes {
+            if entry.deleted == true {
+                newDislikeDel[id] = entry.updatedAt
+            } else {
+                activeDislikes.append((entry.track.toTrack(), entry.updatedAt))
+                newDislikeTs[id] = entry.updatedAt
+            }
+        }
+        dislikes = Array(activeDislikes.sorted { $0.1 > $1.1 }.map { $0.0 }.prefix(300))
+        dislikeTs = newDislikeTs
+        dislikeDel = newDislikeDel
+
+        // Saved collections
+        var activeSaved: [(Coll, Double)] = []
+        var newSavedTs: [String: Double] = [:]
+        var newSavedDel: [String: Double] = [:]
+        for (k, entry) in doc.saved {
+            if entry.deleted == true {
+                newSavedDel[k] = entry.updatedAt
+            } else {
+                activeSaved.append((entry.coll.toColl(), entry.updatedAt))
+                newSavedTs[k] = entry.updatedAt
+            }
+        }
+        saved = activeSaved.sorted { $0.1 > $1.1 }.map { $0.0 }
+        savedTs = newSavedTs
+        savedDel = newSavedDel
+
+        // Playlists
+        var activePlaylists: [(Playlist, Double)] = []
+        var newPlaylistTs: [String: Double] = [:]
+        var newPlaylistDel: [String: Double] = [:]
+        for (pid, entry) in doc.playlists {
+            if entry.deleted == true {
+                newPlaylistDel[pid] = entry.updatedAt
+            } else {
+                let uuid = UUID(uuidString: entry.id) ?? UUID()
+                let pl = Playlist(id: uuid, name: entry.name, tracks: entry.tracks.map { $0.toTrack() })
+                activePlaylists.append((pl, entry.updatedAt))
+                newPlaylistTs[uuid.uuidString] = entry.updatedAt
+            }
+        }
+        playlists = activePlaylists.sorted { $0.1 > $1.1 }.map { $0.0 }
+        playlistTs = newPlaylistTs
+        playlistDel = newPlaylistDel
+
+        // History
+        let sortedHist = doc.history.sorted { $0.playedAt > $1.playedAt }.prefix(200)
+        history = sortedHist.map { $0.track.toTrack() }
+        historyTs = Dictionary(uniqueKeysWithValues: sortedHist.map { ($0.track.id, $0.playedAt) })
+
+        // Plays
+        let sortedPlays = doc.plays.sorted { $0.at < $1.at }.suffix(5000)
+        plays = sortedPlays.map { PlayEvent(id: $0.id, title: $0.title, artist: $0.artist, at: Date(timeIntervalSince1970: $0.at / 1000), secs: $0.secs) }
+
+        // Playlist uses
+        for (k, v) in doc.playlistUses {
+            playlistUses[k] = max(playlistUses[k] ?? 0, v)
+        }
+
+        save(notify: false)
     }
 }

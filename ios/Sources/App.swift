@@ -9,6 +9,8 @@ struct PulseApp: App {
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20)      // covers stay cached between launches
     }
     @State private var engine = EngineHost.shared
+    @State private var sync = PulseAccountStore()
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("theme") private var theme = 0              // 0 dark, 1 light, 2 follow the phone
     @AppStorage("accent") private var accentHex = "#00c7d9"
 
@@ -18,17 +20,35 @@ struct PulseApp: App {
                 .environment(player)
                 .environment(player.time)
                 .environment(engine)
+                .environment(sync)
                 .background(EngineView().frame(width: 1, height: 1).opacity(0.01).allowsHitTesting(false))
                 .preferredColorScheme(theme == 0 ? .dark : theme == 1 ? .light : nil)
                 .tint(accentHex == "art" ? (player.artAccent ?? Theme.pulse) : Color(hex: accentHex))
                 .accentColor(accentHex == "art" ? (player.artAccent ?? Theme.pulse) : Color(hex: accentHex))
+                .onAppear {
+                    sync.attach(library: player.lib)
+                    if sync.isSignedIn { sync.startPolling() }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active {
+                        if sync.isSignedIn { sync.startPolling() }
+                    } else if phase == .background {
+                        sync.stopPolling()
+                    }
+                }
         }
     }
 }
 
 struct RootView: View {
     @Environment(PlayerModel.self) private var player
+    @Environment(EngineHost.self) private var engine
+    @Environment(PulseAccountStore.self) private var sync
     @State private var showNow = false
+    #if DEBUG
+    @State private var debugSettings = ProcessInfo.processInfo.arguments.contains("-pulse-open-settings")
+    @State private var debugAccount = ProcessInfo.processInfo.arguments.contains("-pulse-open-account")
+    #endif
     @State private var newName = ""
     @State private var renameText = ""
     @State private var router = TabRouter()
@@ -61,6 +81,14 @@ struct RootView: View {
                 .presentationDragIndicator(.hidden)
                 .presentationCornerRadius(38)
         }
+        #if DEBUG
+        .sheet(isPresented: $debugSettings) {
+            SettingsView().environment(player).environment(engine).environment(sync)
+        }
+        .sheet(isPresented: $debugAccount) {
+            PulseAccountView().environment(sync).environment(player)
+        }
+        #endif
     }
 
     /// iOS 26: the Liquid Glass tab bar, with the mini player docked above it and Search as its own round tab.
