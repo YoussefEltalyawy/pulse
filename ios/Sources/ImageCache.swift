@@ -105,11 +105,12 @@ struct CachedImage: View {
 struct SettingsButton: View {
     @Environment(PlayerModel.self) private var player
     @Environment(EngineHost.self) private var engine
+    @Environment(PulseAccountStore.self) private var sync
     @State private var show = false
 
     var body: some View {
         Button { show = true } label: { Image(systemName: "gearshape") }
             .accessibilityLabel("Settings")
-            .sheet(isPresented: $show) { SettingsView().environment(player).environment(engine) }
+            .sheet(isPresented: $show) { SettingsView().environment(player).environment(engine).environment(sync) }
     }
 }

@@ -16,6 +16,7 @@ struct LibraryView: View {
     @State private var showSettings = false
     @AppStorage("ytSignedIn") private var signedIn = false
     @Environment(EngineHost.self) private var engine
+    @Environment(PulseAccountStore.self) private var sync
 
     var body: some View {
         let lib = player.lib
@@ -122,7 +123,7 @@ struct LibraryView: View {
                 }
             }
             .navigationDestination(for: LibSource.self) { TrackListScreen(source: $0) }
-            .sheet(isPresented: $showSettings) { SettingsView().environment(player).environment(engine) }
+            .sheet(isPresented: $showSettings) { SettingsView().environment(player).environment(engine).environment(sync) }
             .navigationDestination(for: Coll.self) { CollectionScreen(coll: $0) }
         }
     }

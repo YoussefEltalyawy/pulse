@@ -14,3 +14,13 @@ frontend/
 backend/
 ios-app/
 share/
+# desktop, sync-server & build outputs
+node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+# Thmanyah Sans is personal-use only: fetched at build time, never committed
+desktop/public/fonts/
+sync-server/.wrangler/
+ios/build/
+*.ipa

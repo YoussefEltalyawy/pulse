@@ -1,0 +1,9 @@
+name = "pulse-sync"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pulse-sync"
+database_id = "c17a825e-9df5-4359-b1a1-bffa34811caa"
+migrations_dir = "migrations"
