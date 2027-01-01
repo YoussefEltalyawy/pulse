@@ -339,13 +339,15 @@ class Player {
     }
     this.failuresInARow += 1;
     const offline = !navigator.onLine;
+    // YouTube turning down this whole connection is not the song's fault: the next ones would be refused as well
+    const refused = reason instanceof Error && /not a bot/i.test(reason.message);
     const why = reason instanceof Error && /unavailable|not available|region|country|private/i.test(reason.message) ? "isn't available" : "couldn't be played";
-    if (!offline && this.failuresInARow < 4 && this.upNext()) {
+    if (!offline && !refused && this.failuresInARow < 4 && this.upNext()) {
       this.host?.notify(`"${t.title}" ${why}. Skipping it.`);
       this.next(true);
       return;
     }
-    this.host?.notify(offline ? "You're offline" : `"${t.title}" ${why}`);
+    this.host?.notify(offline ? "You're offline" : refused ? "YouTube isn't playing songs on this connection right now. Try again in a few minutes." : `"${t.title}" ${why}`);
     this.failuresInARow = 0;
     this.attempts = 0;
     this.ticket += 1;

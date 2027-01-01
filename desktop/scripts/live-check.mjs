@@ -9,6 +9,17 @@ const { chromium } = createRequire(process.env.PW_DIR + "/")("playwright-core");
 fs.mkdirSync(out, { recursive: true });
 const args = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --remote-debugging-port=9222";
 const started = Date.now();
+// saved songs to play: quiet hum, since YouTube's own can't be fetched from a data centre
+const songs = `${process.env.LOCALAPPDATA}/youssef/Pulse/data/downloads`;
+fs.mkdirSync(songs, { recursive: true });
+const library = JSON.parse(fs.readFileSync(new URL("./demo-library.json", import.meta.url), "utf8"));
+for (const id of Object.keys(library.likes).slice(0, 6)) {
+  const n = 8000 * 180, b = Buffer.alloc(44 + n, 128);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(8000, 24); b.writeUInt32LE(8000, 28); b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write("data", 36); b.writeUInt32LE(n, 40);
+  for (let i = 0; i < n; i++) b[44 + i] = 128 + Math.round(20 * Math.sin(i / 6));
+  fs.writeFileSync(`${songs}/${id}.m4a`, b);
+}
 const app = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: args }, stdio: "inherit" });
 app.on("exit", (c) => console.log("PULSE app ended with", c));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -29,11 +40,9 @@ if (!page) {
   process.exit(1);
 }
 page.on("pageerror", (e) => console.log("PULSE page error:", String(e).slice(0, 200)));
-let refused = null;
 page.on("console", (m) => {
   const s = m.text();
   if (!s.startsWith("[player]")) return;
-  refused = s.split("| ").at(-1).trim() || refused;
   console.log("PULSE   ", s.replace(/https?%3A\S+|http\S+/g, "<address>").slice(0, 400));
 });
 const say = (...a) => console.log("PULSE", ...a);
@@ -47,7 +56,7 @@ const shot = async (name) => {
 const step = async (name, fn) => { const t = Date.now(); try { await fn(); say("ok ", name, since(t)); } catch (e) { say("BAD", name, since(t), String(e.message).split("\n")[0]); } };
 await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1.5, mobile: false });
 const seconds = () => page.evaluate(() => { const [m, s] = (document.querySelector(".player .time")?.textContent ?? "").split(":"); return Number(m) * 60 + Number(s) || 0; });
-const heard = async () => { const from = Date.now(); for (;;) { const a = await seconds(); await sleep(150); const b = await seconds(); if (b > 0 && b >= a && b >= 1) return; if (Date.now() - from > 25000) throw new Error("no sound"); } };
+const heard = async (limit = 25000) => { const from = Date.now(); for (;;) { const a = await seconds(); await sleep(150); const b = await seconds(); if (b > 0 && b >= a && b >= 1) return; if (Date.now() - from > limit) throw new Error("no sound"); } };
 
 await step("home tiles", () => page.waitForSelector(".quick-tile", { timeout: 20000 }));
 say("launch to home", since(started));
@@ -59,19 +68,24 @@ await sleep(3000);
 await shot("2-search");
 await step("artist page", async () => { await page.click(".search-top .top-result"); await page.waitForSelector(".popular .tt-row", { timeout: 25000 }); });
 await sleep(4000);
-await step("play to first second of sound", async () => { await page.dblclick(".popular .tt-row:nth-child(2)"); await heard(); });
 await shot("3-artist");
-// tells a machine that can't play anything, and an address YouTube refuses, from a fault in the app
-say("this machine plays sound:", await page.evaluate(() => new Promise((done) => {
-  const n = 8000 * 3, b = new DataView(new ArrayBuffer(44 + n)), w = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
-  w(0, "RIFF"); b.setUint32(4, 36 + n, true); w(8, "WAVEfmt "); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 8000, true); b.setUint16(32, 1, true); b.setUint16(34, 8, true); w(36, "data"); b.setUint32(40, n, true);
-  for (let i = 0; i < n; i++) b.setUint8(44 + i, 128);
-  const a = new Audio(URL.createObjectURL(new Blob([b.buffer], { type: "audio/wav" })));
-  a.play().catch((e) => done(`no: ${e.name} ${e.message}`));
-  setTimeout(() => done(a.currentTime > 0.5 ? "yes" : `no: stuck at ${a.currentTime}, error ${a.error?.message}`), 2000);
-})));
-if (refused) say("the last address answers:", await page.evaluate(async (u) => { try { const r = await fetch(u, { headers: { Range: "bytes=0-" } }); const b = await r.arrayBuffer(); return `${r.status} ${r.headers.get("content-type")} ${b.byteLength} bytes ${b.byteLength < 300 ? new TextDecoder().decode(b) : ""} client ${decodeURIComponent(u).match(/[?&]c=(\w+)/)?.[1]}`; } catch (e) { return String(e); } }, refused));
-await step("next song to first second of sound", async () => { const t = () => page.textContent(".player-title"); const was = await t(); await page.click('[aria-label="Next"]'); await page.waitForFunction((w) => document.querySelector(".player-title")?.textContent !== w, was, { timeout: 10000 }); await sleep(300); await heard(); });
+// YouTube gives a data centre no audio ("confirm you're not a bot"), so that is only reported; sound is checked with saved songs below
+await page.dblclick(".popular .tt-row:nth-child(2)");
+say("streaming from here:", await heard(9000).then(() => "plays", (e) => e.message));
+say("stream address reaches the app and YouTube's servers:", await page.evaluate(async () => {
+  const r = await fetch(window.__TAURI_INTERNALS__.convertFileSrc("https://redirector.googlevideo.com/report_mapping", "pulsestream"), { headers: { Range: "bytes=0-" } }).catch(String);
+  return typeof r === "string" ? r : `${r.status}, ${(await r.text()).length} bytes`;
+}));
+await page.click(".lib-row:nth-child(1)");
+const title = () => page.textContent(".player-title");
+await step("saved song: click to first second of sound", async () => { await page.dblclick(".tt-row >> nth=0"); await heard(); });
+await step("next: to first second of sound", async () => { const was = await title(); await page.click('[aria-label="Next"]'); await page.waitForFunction((w) => document.querySelector(".player-title")?.textContent !== w, was, { timeout: 10000 }); await sleep(200); await heard(); });
+await step("pause holds, play goes on", async () => {
+  await page.click('.main-play[aria-label="Pause"]'); await sleep(400); const at = await seconds(); await sleep(1500);
+  if (Math.abs(await seconds() - at) > 0) throw new Error("kept going while paused");
+  await page.click('.main-play[aria-label="Play"]'); await sleep(2200); if (await seconds() <= at) throw new Error("did not go on");
+});
+await step("previous", async () => { const was = await title(); await page.click('[aria-label="Previous"]'); await sleep(300); if (await title() === was && await seconds() > 1) await page.click('[aria-label="Previous"]'); await heard(); });
 await step("lyrics", async () => { await page.click('[aria-label="Lyrics"]'); await page.waitForSelector(".lyric-line.active", { timeout: 15000 }); });
 await sleep(2500);
 await shot("4-lyrics");
