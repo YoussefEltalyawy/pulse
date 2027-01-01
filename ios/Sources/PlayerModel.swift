@@ -328,12 +328,15 @@ final class PlayerModel {
     func toggle() {
         guard hasTrack else { return }
         if player.currentItem == nil { start(resume: true); return }
-        if player.timeControlStatus == .paused { player.play() } else { player.pause() }
+        if player.timeControlStatus == .paused {
+            if streamLoader != nil { Task { _ = await StreamServer.shared.port() } }      // iOS may have closed it during a long pause
+            player.play()
+        } else { player.pause() }
     }
     func seek(_ fraction: Double) {
         let d = duration > 0 ? duration : Double(current.seconds)
         let target = max(0, min(1, fraction)) * d
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        seekExactly(target)
         elapsed = target
     }
     func toggleLike(_ t: Track) {
@@ -698,18 +701,26 @@ final class PlayerModel {
         for direct in preferDirect ? [true, false] : [false, true] {
             if Task.isCancelled { return nil }
             let item: AVPlayerItem
-            var loader: StreamLoader?
+            streamLoader?.stop()
+            streamLoader = nil
             if direct {
                 guard let url = URL(string: info.url) else { continue }
                 item = AVPlayerItem(asset: AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": mobileUA]]))
             } else {
-                guard let l = warmed?.url == info.url ? warmed?.loader : StreamLoader(info, userAgent: mobileUA) else { continue }
+                guard let loader = warmed?.url == info.url ? warmed?.loader : StreamLoader(info, userAgent: mobileUA) else { continue }
+                if warmed?.url != info.url { warmed?.loader.stop() }
                 warmed = nil
-                loader = l
-                item = l.makeItem()
+                streamLoader = loader
+                let made = await within(6) { () -> AVPlayerItem? in
+                    do { return try await loader.makeItem() } catch {
+                        if self.streamLoader === loader { self.streamRefused = true }
+                        return nil
+                    }
+                }
+                if Task.isCancelled { return nil }
+                guard let made else { continue }
+                item = made
             }
-            streamLoader?.stop()
-            streamLoader = loader
             if await starts(item) { preferDirect = direct; return item }
             if Task.isCancelled { return nil }
             if item.status == .failed { streamRefused = true }
@@ -1201,8 +1212,12 @@ final class PlayerModel {
         section.move(fromOffsets: offsets, toOffset: destination)
         queue.replaceSubrange(start..<(start + count), with: section)
     }
+    /// Exactly there: left to itself, AVPlayer goes to the nearest fragment of a stream, up to ten seconds away.
+    private func seekExactly(_ seconds: Double) {
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
     func seekTo(seconds: Double) {
-        player.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600))
+        seekExactly(max(0, seconds))
         elapsed = seconds
     }
 

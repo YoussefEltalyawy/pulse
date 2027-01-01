@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 /// Feeds AVPlayer a YouTube song over the app's own IPv4 client, piece by piece, so it starts after the first few
 /// kilobytes. AVPlayer picks IPv4 or IPv6 by itself, and YouTube refuses an address that is used from the other family
 /// than the one it was issued to; that refusal used to mean downloading the whole song before hearing anything.
+///
+/// YouTube's audio is a fragmented MP4. Played as one file, AVPlayer visits every fragment of the song before the first
+/// sound, so it is offered as a playlist of those fragments (`StreamServer`), which starts after the first ones.
 final class StreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     typealias Fetch = @Sendable (ClosedRange<Int>) async throws -> Data
 
@@ -14,6 +17,9 @@ final class StreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
     private let lock = NSLock()
     private var pieces: [Int: Task<Data, Error>] = [:]
     private var serving: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private var stopped = false
+    let token = UUID().uuidString                                // the song's address on the local server; unguessable
+    private(set) var playlist: String?                           // set before the server knows the song
 
     init(size: Int, fetch: @escaping Fetch) {
         self.size = size
@@ -23,9 +29,10 @@ final class StreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
     /// Stops all downloading, when another song takes over.
     func stop() {
         let (a, b) = lock.withLock { () -> ([Task<Data, Error>], [Task<Void, Never>]) in
-            defer { pieces = [:]; serving = [:] }
+            defer { pieces = [:]; serving = [:]; stopped = true }
             return (Array(pieces.values), Array(serving.values))
         }
+        StreamServer.shared.remove(token)
         a.forEach { $0.cancel() }
         b.forEach { $0.cancel() }
     }
@@ -43,7 +50,24 @@ final class StreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
         }
     }
 
-    func makeItem() -> AVPlayerItem {
+    /// The song for AVPlayer, once its opening bytes are here. Throws when YouTube refuses them.
+    @MainActor
+    func makeItem() async throws -> AVPlayerItem {
+        for i in 1..<Self.head { _ = piece(i) }
+        let opening = try await bytes(0)
+        if let text = Fragments(opening, size: size)?.playlist(media: "audio.m4a"), let port = await StreamServer.shared.port() {
+            try Task.checkCancellation()
+            if !lock.withLock({ stopped }) {
+                playlist = text
+                StreamServer.shared.add(self)
+                return AVPlayerItem(url: URL(string: "http://127.0.0.1:\(port)/\(token)/list.m3u8")!)
+            }
+        }
+        return wholeFileItem()
+    }
+
+    /// The song as one file, for audio without an index of its fragments.
+    func wholeFileItem() -> AVPlayerItem {
         let asset = AVURLAsset(url: URL(string: "\(Self.scheme)://song/audio.m4a")!)
         asset.resourceLoader.setDelegate(self, queue: queue)
         return AVPlayerItem(asset: asset)
@@ -52,9 +76,9 @@ final class StreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
     /// Gets the opening seconds ahead of time, for a song that is about to play.
     func warmUp() { for i in 0..<Self.head where i * Self.small < size { _ = piece(i) } }
 
-    // MARK: pieces: four small ones, so the first sound comes early, then larger ones
+    // MARK: pieces: six small ones, so the first sound comes early, then larger ones
 
-    private static let small = 64 * 1024, large = 256 * 1024, head = 4
+    private static let small = 64 * 1024, large = 256 * 1024, head = 6
 
     static func index(at offset: Int) -> Int {
         offset < small * head ? offset / small : head + (offset - small * head) / large
@@ -118,25 +142,75 @@ final class StreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
     }
 
     private func serve(_ box: Box, from start: Int, to end: Int) async {
+        do {
+            try await deliver(from: start, to: end) { bytes in
+                if box.request.isCancelled { throw CancellationError() }
+                box.data.respond(with: bytes)
+            }
+            if !box.request.isCancelled { box.request.finishLoading() }
+        } catch {
+            if !Task.isCancelled, !box.request.isCancelled { box.request.finishLoading(with: error) }
+        }
+    }
+
+    private func bytes(_ i: Int) async throws -> Data {
+        guard let job = piece(i) else { throw URLError(.cannotParseResponse) }
+        do { return try await job.value } catch { drop(i); throw error }
+    }
+
+    /// Hands over the bytes of a range in order, each part as soon as it is here.
+    func deliver(from start: Int, to end: Int, _ give: (Data) async throws -> Void) async throws {
         var at = start
         while at < end {
-            guard !Task.isCancelled, !box.request.isCancelled else { return }
+            try Task.checkCancellation()
             let i = Self.index(at: at)
-            guard let range = Self.range(of: i, size: size), let job = piece(i) else { break }
-            if range.upperBound + 1 < end { for ahead in 1...3 { _ = piece(i + ahead) } }       // the next pieces load side by side
-            do {
-                let bytes = try await job.value
-                if Task.isCancelled || box.request.isCancelled { return }
-                let from = at - range.lowerBound, to = min(end - range.lowerBound, bytes.count)
-                guard from < to else { throw URLError(.cannotParseResponse) }
-                box.data.respond(with: bytes.subdata(in: (bytes.startIndex + from)..<(bytes.startIndex + to)))
-                at = range.lowerBound + to
-            } catch {
-                drop(i)
-                if !box.request.isCancelled { box.request.finishLoading(with: error) }
-                return
-            }
+            guard let range = Self.range(of: i, size: size) else { throw URLError(.cannotParseResponse) }
+            for ahead in 0...3 { _ = piece(i + ahead) }                  // the next pieces load side by side
+            let data = try await bytes(i)
+            try Task.checkCancellation()
+            let from = at - range.lowerBound, to = min(end - range.lowerBound, data.count)
+            guard from < to else { throw URLError(.cannotParseResponse) }
+            try await give(data.subdata(in: (data.startIndex + from)..<(data.startIndex + to)))
+            at = range.lowerBound + to
         }
-        if !box.request.isCancelled { box.request.finishLoading() }
+    }
+}
+
+/// Where the fragments of a fragmented MP4 are, read from the index (`sidx`) at its start.
+struct Fragments {
+    private(set) var header = 0                                  // the bytes before the index
+    private(set) var list: [(offset: Int, length: Int, seconds: Double)] = []
+
+    init?(_ opening: Data, size: Int) {
+        let d = [UInt8](opening)
+        func int(_ at: Int, _ bytes: Int) -> Int? {
+            guard at >= 0, at + bytes <= d.count else { return nil }
+            return d[at..<(at + bytes)].reduce(0) { ($0 << 8) | Int($1) }
+        }
+        var at = 0
+        while let length = int(at, 4), let kind = int(at + 4, 4), length >= 8 {
+            guard kind == 0x73696478 else { at += length; continue }          // "sidx"
+            guard let version = int(at + 8, 1), let scale = int(at + 16, 4), scale > 0 else { return nil }
+            let wide = version == 0 ? 4 : 8
+            guard let skip = int(at + 20 + wide, wide), skip >= 0, skip < size, let count = int(at + 22 + wide * 2, 2), count > 0 else { return nil }
+            header = at
+            var offset = at + length + skip
+            for n in 0..<count {
+                let entry = at + 24 + wide * 2 + n * 12
+                guard let reference = int(entry, 4), reference >> 31 == 0, reference > 0, let ticks = int(entry + 4, 4), offset + reference <= size else { return nil }
+                list.append((offset, reference, Double(ticks) / Double(scale)))
+                offset += reference
+            }
+            return
+        }
+        return nil
+    }
+
+    func playlist(media: String) -> String {
+        let longest = Int((list.map(\.seconds).max() ?? 10).rounded(.up))
+        var s = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:\(longest)\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+        s += "#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"\(media)\",BYTERANGE=\"\(header)@0\"\n"
+        for f in list { s += "#EXTINF:\(f.seconds),\n#EXT-X-BYTERANGE:\(f.length)@\(f.offset)\n\(media)\n" }
+        return s + "#EXT-X-ENDLIST\n"
     }
 }

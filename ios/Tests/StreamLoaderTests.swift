@@ -43,7 +43,7 @@ struct StreamLoaderTests {
         }
         let player = AVPlayer()
         player.isMuted = true
-        let item = loader.makeItem()
+        let item = try await loader.makeItem()
         player.replaceCurrentItem(with: item)
         player.play()
         let began = Date()
@@ -62,12 +62,13 @@ struct StreamLoaderTests {
         let loader = StreamLoader(size: data.count) { r in data.subdata(in: r.lowerBound..<(r.upperBound + 1)) }
         let player = AVPlayer()
         player.isMuted = true
-        let item = loader.makeItem()
+        let item = try await loader.makeItem()
         player.replaceCurrentItem(with: item)
         player.play()
         let began = Date()
         while item.status == .unknown, Date().timeIntervalSince(began) < 20 { try await Task.sleep(nanoseconds: 20_000_000) }
-        await player.seek(to: CMTime(seconds: 45, preferredTimescale: 600))
+        await player.seek(to: CMTime(seconds: 45, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        #expect(abs(player.currentTime().seconds - 45) < 0.5)
         while player.currentTime().seconds < 45.3, Date().timeIntervalSince(began) < 30 { try await Task.sleep(nanoseconds: 20_000_000) }
         #expect(player.currentTime().seconds >= 45.3 && player.currentTime().seconds < 60)
         player.replaceCurrentItem(with: nil)
@@ -76,12 +77,32 @@ struct StreamLoaderTests {
 
     @Test func aRefusedAddressFailsInsteadOfHanging() async throws {
         let loader = StreamLoader(size: 1_000_000) { _ in throw URLError(.noPermissionsToReadFile) }
-        let item = loader.makeItem()
+        await #expect(throws: (any Error).self) { _ = try await loader.makeItem() }
+        loader.stop()
+    }
+
+    @Test func theIndexBecomesAPlaylist() throws {
+        let data = try sample()
+        let f = try #require(Fragments(data.prefix(65_536), size: data.count))
+        #expect(f.list.count == 6 && f.header == 729)
+        #expect(f.list.first?.offset == 841 && abs(f.list.reduce(0) { $0 + $1.seconds } - 60) < 0.1)
+        #expect(f.playlist(media: "a").components(separatedBy: "#EXTINF").count == 7)
+        #expect(Fragments(Data(repeating: 7, count: 500), size: 500) == nil)
+        #expect(Fragments(Data(), size: 10) == nil)
+    }
+
+    /// Without an index it still plays, as one file.
+    @Test func audioWithoutAnIndexStillPlays() async throws {
+        let data = try sample()
+        let loader = StreamLoader(size: data.count) { r in data.subdata(in: r.lowerBound..<(r.upperBound + 1)) }
+        let item = loader.wholeFileItem()
         let player = AVPlayer(playerItem: item)
+        player.isMuted = true
         player.play()
         let began = Date()
         while item.status == .unknown, Date().timeIntervalSince(began) < 20 { try await Task.sleep(nanoseconds: 20_000_000) }
-        #expect(item.status == .failed)
+        #expect(item.status == .readyToPlay)
+        player.replaceCurrentItem(with: nil)
         loader.stop()
     }
 
@@ -91,7 +112,7 @@ struct StreamLoaderTests {
             if await log.add(r) == 1 { throw URLError(.networkConnectionLost) }
             return data.subdata(in: r.lowerBound..<(r.upperBound + 1))
         }
-        let item = loader.makeItem()
+        let item = try await loader.makeItem()
         let player = AVPlayer(playerItem: item)
         player.isMuted = true
         player.play()

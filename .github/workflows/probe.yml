@@ -11,5 +11,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer"
-          swiftc -swift-version 5 -o "$RUNNER_TEMP/probe" ios/Probe/main.swift
+          swiftc -swift-version 5 -strict-concurrency=complete -parse-as-library -o "$RUNNER_TEMP/probe" ios/Probe/Probe.swift ios/Sources/StreamLoader.swift ios/Sources/StreamServer.swift ios/Sources/V4Client.swift
           "$RUNNER_TEMP/probe" ios/Tests/dash-sample.m4a 2>&1 | grep -v setsockopt
