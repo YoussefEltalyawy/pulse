@@ -209,7 +209,7 @@ struct MixCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             Text(mix.detail).font(.caption).foregroundStyle(Theme.muted).lineLimit(2).frame(width: size, alignment: .leading)
         }
-        .contentShape(Rectangle())
+        .holdable(radius: 14)
         .onTapGesture { tap(); open() }
         .contextMenu {
             Button { if let f = mix.tracks.first { player.play(f, in: mix.tracks) } } label: { Label("Play", systemImage: "play.fill") }
@@ -260,16 +260,10 @@ struct QuickPicksGrid: View {
             }
             Spacer(minLength: 0)
         }
-        .contentShape(Rectangle())
+        .holdable()
         .onTapGesture { tap(); player.play(t, in: tracks) }
-        .contextMenu {
-            Button { player.startRadio(t) } label: { Label("Start radio", systemImage: "dot.radiowaves.left.and.right") }
-            Button { player.playNext(t) } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
-            Button { player.addToQueue(t) } label: { Label("Add to queue", systemImage: "text.append") }
-            Button { player.toggleLike(t) } label: {
-                Label(player.liked.contains(t.id) ? "Remove from liked" : "Like", systemImage: player.liked.contains(t.id) ? "heart.slash" : "heart")
-            }
-        }
+        .contextMenu { TrackMenuItems(track: t) }
+        .songElement("pick-\(t.id)")
     }
 }
 

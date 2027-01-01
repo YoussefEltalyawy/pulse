@@ -48,3 +48,24 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.youssef.pulse.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "6.0"
+  PulseUITests:                            # touches the real app; its own scheme, run beside the unit tests
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: Pulse
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.youssef.pulse.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+schemes:
+  PulseTouch:
+    build:
+      targets:
+        Pulse: all
+        PulseUITests: [test]
+    test:
+      config: Debug
+      targets: [PulseUITests]

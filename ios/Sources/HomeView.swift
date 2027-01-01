@@ -156,10 +156,7 @@ struct TrackShelf: View {
     var body: some View {
         if !tracks.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let s = subtitle { Text(s).font(.footnote).foregroundStyle(Theme.muted) }
-                    Text(title).font(.title2.bold())
-                }
+                SectionHeader(title: title, subtitle: subtitle)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(tracks) { t in
@@ -169,22 +166,19 @@ struct TrackShelf: View {
                                 Text(t.title).font(.ar(t.title, .subheadline, .medium)).lineLimit(1).frame(width: 150, alignment: .leading)
                                 Text(t.artist).font(.ar(t.artist, .caption)).foregroundStyle(Theme.muted).lineLimit(1).frame(width: 150, alignment: .leading)
                             }
-                            .contentShape(Rectangle())
+                            .holdable(radius: 10)
                             .onTapGesture { tap(); player.play(t, in: tracks) }
                             .contextMenu { TrackMenuItems(track: t) }
+                            .songElement("card-\(t.id)")
                         }
                     }
-                    .padding(.trailing, 20)
+                    .padding(.horizontal, 20)
                 }
                 .scrollClipDisabled()
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 0))
         }
     }
 }
-
 
 extension View {
     /// A full-width row in Home's list: no background, no separator, edge to edge.
@@ -192,6 +186,19 @@ extension View {
         self.listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: 0))
+    }
+    /// A section of Home's own page, which is not a List: a List treats everything in one row as a single thing to hold,
+    /// so holding one song would lift the whole shelf.
+    func homeBlock(top: CGFloat = 8, bottom: CGFloat = 8) -> some View {
+        self.frame(maxWidth: .infinity, alignment: .leading).padding(.top, top).padding(.bottom, bottom)
+    }
+    /// The area that reacts to a tap or a hold, and the shape that lifts while its menu is open.
+    func holdable(radius: CGFloat = 8) -> some View {
+        contentShape(Rectangle()).contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+    /// One song to VoiceOver (and the hold test), not a picture and two texts.
+    func songElement(_ id: String) -> some View {
+        accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityIdentifier(id)
     }
 }
 
@@ -247,26 +254,9 @@ struct HomeView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                if on("moods") { moodChips.homeRow(top: 4, bottom: 6) }
-
-                if let e = error {
-                    Text(e).font(.caption2).foregroundStyle(Color.red).padding(.horizontal, 20).homeRow()
-                }
-
-                if showingMood {
-                    SectionHeader(title: heading) {
-                        if !results.isEmpty { PillButton(title: "Play all", icon: "play.fill") { player.play(results[0], in: results) } }
-                    }
-                    .homeRow(top: 10, bottom: 4)
-                    if busy { RowsPlaceholder(count: 6).homeRow() }
-                    SongList(tracks: results)
-                } else {
-                    homeSections
-                }
+            ZStack {                                        // one view for the modifiers below, whichever page shows
+                if showingMood { moodPage } else { homePage }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
             .pulseBackground()
             .navigationTitle(greeting)
             .navigationBarTitleDisplayMode(.large)
@@ -294,12 +284,46 @@ struct HomeView: View {
         .opensPages(on: 0, path: $path)
     }
 
+    // MARK: - pages
+
+    /// The shelves. Not a List, so that every card in them can be held by itself.
+    private var homePage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if on("moods") { moodChips.homeBlock(top: 4, bottom: 6) }
+                errorText.homeBlock(top: 0, bottom: 0)
+                homeSections
+            }
+            .padding(.bottom, 20)
+        }
+    }
+
+    /// Songs for a mood: a List, for the swipes.
+    private var moodPage: some View {
+        List {
+            if on("moods") { moodChips.homeRow(top: 4, bottom: 6) }
+            if error != nil { errorText.homeRow() }
+            SectionHeader(title: heading) {
+                if !results.isEmpty { PillButton(title: "Play all", icon: "play.fill") { player.play(results[0], in: results) } }
+            }
+            .homeRow(top: 10, bottom: 4)
+            if busy { RowsPlaceholder(count: 6).homeRow() }
+            SongList(tracks: results)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+    }
+
+    @ViewBuilder private var errorText: some View {
+        if let e = error { Text(e).font(.caption2).foregroundStyle(Color.red).padding(.horizontal, 20).padding(.vertical, 8) }
+    }
+
     // MARK: - sections
 
     @ViewBuilder private var homeSections: some View {
-        if tasteLangs.isEmpty && tasteArtists.isEmpty && !hideTaste { tasteCard.homeRow() }
+        if tasteLangs.isEmpty && tasteArtists.isEmpty && !hideTaste { tasteCard.homeBlock() }
 
-        if on("jump") { jumpGrid.homeRow(top: 4, bottom: 10) }
+        if on("jump") { jumpGrid.homeBlock(top: 4, bottom: 10) }
 
         if on("made") && !mixes.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
@@ -311,13 +335,13 @@ struct HomeView: View {
                     .padding(.horizontal, 20)
                 }
             }
-            .homeRow()
+            .homeBlock()
         } else if on("made") && !mixesLoaded && !player.lib.plays.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 SectionHeader(title: "Made for you")
                 ShelfPlaceholder(size: 150)
             }
-            .homeRow()
+            .homeBlock()
         }
 
         if on("quick") {
@@ -327,22 +351,23 @@ struct HomeView: View {
                 }
                 if quick.isEmpty && error == nil { RowsPlaceholder(count: 4) } else { QuickPicksGrid(tracks: quick) }
             }
-            .homeRow()
+            .homeBlock()
         }
 
-        if on("mix") { TrackShelf(title: "Picked for you", subtitle: pickedLabel, tracks: picked) }
+        if on("mix") && !picked.isEmpty { TrackShelf(title: "Picked for you", subtitle: pickedLabel, tracks: picked).homeBlock(top: 10, bottom: 10) }
         ForEach(Array(ytShelves.enumerated()), id: \.offset) { _, shelf in
             if !shelf.tracks.isEmpty {
-                TrackShelf(title: shelf.title, subtitle: "From your YouTube Music", tracks: shelf.tracks.compactMap { Track($0) })
+                TrackShelf(title: shelf.title, subtitle: "From your YouTube Music", tracks: shelf.tracks.compactMap { Track($0) }).homeBlock(top: 10, bottom: 10)
             } else {
-                Shelf(title: shelf.title, items: shelf.colls).homeRow(top: 10, bottom: 10)
+                Shelf(title: shelf.title, items: shelf.colls).homeBlock(top: 10, bottom: 10)
             }
         }
-        if on("listen") { TrackShelf(title: "Listen again", tracks: Array(player.lib.history.prefix(12))) }
-        if on("because") { TrackShelf(title: becauseTitle, subtitle: "Because you played", tracks: because) }
+        if on("listen") && !player.lib.history.isEmpty { TrackShelf(title: "Listen again", tracks: Array(player.lib.history.prefix(12))).homeBlock(top: 10, bottom: 10) }
+        if on("because") && !because.isEmpty { TrackShelf(title: becauseTitle, subtitle: "Because you played", tracks: because).homeBlock(top: 10, bottom: 10) }
     }
 
     private var moodChips: some View {
+        ScrollViewReader { chips in
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(moodNames.indices, id: \.self) { i in
@@ -363,6 +388,8 @@ struct HomeView: View {
                 }
             }
             .padding(.horizontal, 20)
+        }
+        .onAppear { chips.scrollTo(mood, anchor: .center) }        // the chosen one stays in sight when the page changes
         }
     }
 

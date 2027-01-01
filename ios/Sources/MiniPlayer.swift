@@ -11,7 +11,7 @@ struct MiniPlayer: View {
         HStack(spacing: 12) {
             Cover(track: t, radius: 8, px: 150).frame(width: 42, height: 42)
             VStack(alignment: .leading, spacing: 1) {
-                Text(t.title).font(.ar(t.title, .subheadline, .semibold)).lineLimit(1)
+                Text(t.title).font(.ar(t.title, .subheadline, .semibold)).lineLimit(1).accessibilityIdentifier("playing-title")
                 Text(t.artist).font(.ar(t.artist, .caption)).foregroundStyle(Theme.muted).lineLimit(1)
             }
             Spacer(minLength: 6)
@@ -46,7 +46,7 @@ struct AccessoryPlayer: View {
             if player.hasTrack {
                 Cover(track: t, radius: 6, px: 120).frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(t.title).font(.ar(t.title, .subheadline, .semibold)).lineLimit(1)
+                    Text(t.title).font(.ar(t.title, .subheadline, .semibold)).lineLimit(1).accessibilityIdentifier("playing-title")
                     Text(t.artist).font(.ar(t.artist, .caption)).foregroundStyle(.secondary).lineLimit(1)
                 }
             } else {

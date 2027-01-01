@@ -7,6 +7,12 @@ struct PulseApp: App {
     init() {
         ArabicFont.register()
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20)      // covers stay cached between launches
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-pulse-demo") {          // for the hold test: songs on Home without any network
+            player.lib.clearHistory()
+            for n in (1...12).reversed() { player.lib.addHistory(Track(id: "demo\(n)", title: "Song \(n)", artist: "Artist \(n)", seconds: 200)) }
+        }
+        #endif
     }
     @State private var engine = EngineHost.shared
     @State private var sync = PulseAccountStore()
