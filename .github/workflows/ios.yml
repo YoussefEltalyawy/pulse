@@ -66,7 +66,7 @@ jobs:
 
   # Beside the build, not after it, so the IPA above is available even if a test fails.
   test:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
