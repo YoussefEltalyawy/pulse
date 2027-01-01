@@ -424,30 +424,27 @@ private struct ArtistStatImage: View {
     let artist: String
     let fallback: Track?
     var px: Int = 300
-    @State private var url: URL?
+    @State private var found: (artist: String, url: URL?)?
 
     var body: some View {
+        // a photo known from before shows at once. While a new artist is looked up the spot stays neutral: the song's
+        // cover only stands in when there is no photo, so the picture never changes in front of you.
+        let url = ArtistImages.shared.known(name: artist) ?? (found?.artist == artist ? found?.url : nil)
         ZStack {
             if let url {
                 RemoteSquare(url: url, px: px)
-            } else if let fallback {
+            } else if found?.artist == artist, let fallback {
                 Cover(track: fallback, radius: 0, px: px)
             } else {
                 ZStack { Theme.placeholder; Image(systemName: "person.fill").foregroundStyle(Theme.accent) }
             }
         }
-        .task(id: artist) { await load() }
-    }
-
-    private func load() async {
-        guard url == nil else { return }
-        let q = EngineHost.enc(artist)
-        guard let results = try? await engine.get("/api/artists/search?q=\(q)", as: [Coll].self) else { return }
-        let wanted = artist.lowercased()
-        let best = results.first { $0.title.lowercased() == wanted }
-            ?? results.first { $0.title.lowercased().contains(wanted) || wanted.contains($0.title.lowercased()) }
-            ?? results.first
-        if let u = best?.url { url = u }
+        .task(id: artist) {
+            guard ArtistImages.shared.known(name: artist) == nil else { return }
+            let name = artist, eng = engine
+            let u = await ArtistImages.shared.find(name: name) { try? await eng.get("/api/artists/search?q=\(EngineHost.encValue($0))", as: [Coll].self) }
+            if !Task.isCancelled { found = (name, u) }
+        }
     }
 }
 

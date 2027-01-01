@@ -10,7 +10,9 @@ func sizedURL(_ s: String?, _ px: Int = 400) -> URL? {
             return URL(string: "https://i.ytimg.com/vi/\(parts[at + 1])/\(file).jpg")
         }
     }
-    let sized = s.replacingOccurrences(of: "=w\\d+-h\\d+.*$", with: "=w\(px)-h\(px)-l90-rj", options: .regularExpression)
+    // "-p" is YouTube's own square crop around the face; without it an artist's photo is framed differently at each size
+    let crop = s.range(of: "=w\\d+-h\\d+-p(-|$)", options: .regularExpression) != nil ? "-p" : ""
+    let sized = s.replacingOccurrences(of: "=w\\d+-h\\d+.*$", with: "=w\(px)-h\(px)\(crop)-l90-rj", options: .regularExpression)
     return URL(string: sized)
 }
 
@@ -21,7 +23,45 @@ struct Coll: Codable, Identifiable, Hashable {
     let title: String
     let subtitle: String?
     let thumbnail: String?
+    var explicit: Bool? = nil
     var url: URL? { sizedURL(thumbnail, 400) }
+
+    // the badge is decoration: an album saved before it was known is still the same album
+    static func == (a: Coll, b: Coll) -> Bool { a.kind == b.kind && a.id == b.id && a.title == b.title && a.subtitle == b.subtitle && a.thumbnail == b.thumbnail }
+    func hash(into h: inout Hasher) { h.combine(kind); h.combine(id) }
+}
+
+/// What the engine's search page call returns.
+struct RawFind: Decodable {
+    let top: Coll?
+    let songs: [RawTrack]
+    let artists: [Coll]
+    let albums: [Coll]
+    let playlists: [Coll]
+}
+
+/// Search results ready to show. Explicit versions stand in for clean ones when Settings asks for them.
+struct SearchResults {
+    var top: Coll?                       // an artist, album or playlist that is the best match; nil when a song is
+    var songs: [Track] = []
+    var artists: [Coll] = []
+    var albums: [Coll] = []
+    var playlists: [Coll] = []
+    var isEmpty: Bool { top == nil && songs.isEmpty && artists.isEmpty && albums.isEmpty && playlists.isEmpty }
+
+    init(_ r: RawFind) {
+        top = r.top
+        songs = ExplicitPreference.dedupe(r.songs.compactMap { Track($0) })
+        artists = r.artists
+        albums = ExplicitPreference.albums(r.albums)
+        playlists = r.playlists
+    }
+}
+
+/// Every album and single of an artist.
+struct Discography: Decodable {
+    let albums: [Coll]
+    let singles: [Coll]
 }
 
 /// An album, playlist or artist page.
@@ -33,6 +73,7 @@ struct PageData: Decodable {
     let meta: String?
     let tracks: [RawTrack]?
     let albums: [Coll]?
+    let singles: [Coll]?
     let radioVideoId: String?
 }
 

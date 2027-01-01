@@ -28,7 +28,9 @@ export function getEngine() {
 }
 
 export const handle = async (path) => (await getEngine()).handle(path);
-export const resolveStream = async (id, quality, fresh) => (await getEngine()).resolveStream(id, quality, fresh);
+export const resolveStream = async (id, quality, fresh, quick) => (await getEngine()).resolveStream(id, quality, fresh, quick);
+export const warm = async (loc) => (await getEngine()).warm(loc);
+export const forgetStreams = async () => (await getEngine()).forgetStreams();
 /** Settings → About → Reset connection: wipe the cookie jar and start the YouTube client over with a brand-new session. */
 export async function resetConnection() {
   const state = await clearCookies();

@@ -59,10 +59,45 @@ struct ExplicitBadge: View {
 enum ExplicitPreference {
     static var enabled: Bool { UserDefaults.standard.object(forKey: "preferExplicit") == nil || UserDefaults.standard.bool(forKey: "preferExplicit") }
 
-    private static func sameVersion(_ a: Track, _ b: Track) -> Bool {
-        SongMatch.normalize(a.title) == SongMatch.normalize(b.title)
-            && SongMatch.normalize(a.artist) == SongMatch.normalize(b.artist)
-            && abs(a.seconds - b.seconds) <= 10
+    private static let versionWords: Set<String> = ["remix", "live", "acoustic", "instrumental", "slowed", "sped", "reverb", "cover", "karaoke", "demo",
+                                                    "extended", "mix", "edit", "nightcore", "orchestral", "stripped", "unplugged", "cappella", "capella"]
+
+    /// "remix", "live", "slowed"… in a title: two songs are only the same recording when these agree.
+    private static func versionTags(_ title: String) -> Set<String> {
+        let inBrackets = title.lowercased().split(whereSeparator: { "([".contains($0) }).dropFirst().joined(separator: " ")
+        let afterDash = title.lowercased().components(separatedBy: " - ").dropFirst().joined(separator: " ")
+        let found = (inBrackets + " " + afterDash).split(whereSeparator: { !$0.isLetter }).map(String.init)
+        return versionWords.intersection(found)
+    }
+    private static func bare(_ title: String) -> String {
+        // " - Clean" and " - Explicit Version" name the edit, not the song
+        SongMatch.normalize(title.replacingOccurrences(of: "\\s+-\\s+(clean|explicit|radio edit).*$", with: "", options: [.regularExpression, .caseInsensitive]))
+    }
+    private static func people(_ artist: String) -> Set<String> {
+        Set(artist.components(separatedBy: CharacterSet(charactersIn: ",&")).map { SongMatch.normalize($0) }.filter { !$0.isEmpty })
+    }
+
+    /// The same recording, whether or not either copy is marked explicit: same title, same kind of version, an artist in
+    /// common and about the same length. (A clean edit can be a few seconds shorter, and may not list the guests.)
+    static func sameVersion(_ a: Track, _ b: Track) -> Bool {
+        let title = bare(a.title)
+        return !title.isEmpty && title == bare(b.title)
+            && versionTags(a.title) == versionTags(b.title)
+            && !people(a.artist).isDisjoint(with: people(b.artist))
+            && abs(a.seconds - b.seconds) <= 12
+    }
+
+    /// The explicit copy of a song among search hits, if there is one.
+    static func explicitVersion(of t: Track, in hits: [Track]) -> Track? {
+        hits.first { $0.explicit == true && $0.video != true && $0.id != t.id && sameVersion($0, t) }
+    }
+
+    /// Hides the clean edition of an album when the explicit one is in the same list.
+    static func albums(_ list: [Coll]) -> [Coll] {
+        guard enabled else { return list }
+        func key(_ c: Coll) -> String { c.title.lowercased() + "|" + (c.subtitle ?? "").lowercased() }
+        let marked = Set(list.filter { $0.explicit == true }.map(key))
+        return list.filter { $0.explicit == true || !marked.contains(key($0)) }
     }
 
     /// Removes clean/unknown duplicates when the same song also has an explicitly marked version.

@@ -57,6 +57,9 @@ struct RootView: View {
         @Bindable var player = player
         tabs
         .environment(router)
+        #if DEBUG
+        .onAppear { if ProcessInfo.processInfo.arguments.contains(where: { ["-pulse-search", "-pulse-artist"].contains($0) }) { router.tab = TabRouter.search } }
+        #endif
         .animation(.easeOut(duration: 0.25), value: player.hasTrack)
         .overlay(alignment: .top) { Toast() }
         .alert("New playlist", isPresented: $player.naming) {

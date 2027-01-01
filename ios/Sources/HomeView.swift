@@ -111,6 +111,8 @@ struct TrackMenuButton: View {
 struct SongList: View {
     @Environment(PlayerModel.self) private var player
     let tracks: [Track]
+    var queue: [Track]? = nil                  // what plays after the tapped song, when this is only part of a longer list
+    var onPlay: (() -> Void)? = nil
     var onRemove: ((Track) -> Void)? = nil
     var onMove: ((IndexSet, Int) -> Void)? = nil
 
@@ -120,7 +122,7 @@ struct SongList: View {
                 .padding(.horizontal, 4)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-                .onTapGesture { tap(); player.play(t, in: tracks) }
+                .onTapGesture { tap(); onPlay?(); player.play(t, in: queue ?? tracks) }
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                     Button { tap(.medium); player.toggleLike(t) } label: {
                         Label("Like", systemImage: player.liked.contains(t.id) ? "heart.slash" : "heart.fill")
@@ -411,7 +413,7 @@ struct HomeView: View {
             }
             ForEach(pages) { c in
                 PushLink(value: c) {
-                    JumpTile(title: c.title) { RemoteSquare(url: c.url, px: 180) }
+                    JumpTile(title: c.title) { RemoteSquare(url: sizedURL(ArtistImages.shared.photo(c), 400), px: 180) }
                 }
                 .contextMenu {
                     Button { Task { await playCollection(c, engine: engine, player: player) } } label: { Label("Play", systemImage: "play.fill") }

@@ -2,6 +2,7 @@ import SwiftUI
 import Combine
 import AVFoundation
 import MediaPlayer
+import Network
 
 private let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
@@ -89,6 +90,14 @@ final class PlayerModel {
     private var saveTasks: [String: Task<Void, Never>] = [:]
     private var cancelledDownloads = Set<String>()
     private var explicitUpgradeRunning = false
+    private var explicitManual = false                   // the running check was asked for in Settings, so it does everything at once
+    private let explicitIndex = ExplicitIndex()
+    private var streamLoader: StreamLoader?              // feeds the current stream; AVFoundation only keeps a weak reference
+    private var warmed: (url: String, loader: StreamLoader)?   // the next song's opening seconds, already here
+    private var streamRefused = false                    // the last address failed outright, rather than just being slow
+    private var preferDirect = false                     // AVPlayer's own connection worked last time and ours did not
+    private let network = NWPathMonitor()
+    private var networkName: String?
     /// The contiguous block of manually queued songs after the current song (Spotify's "Next in queue").
     var manualCount: Int {
         var count = 0, i = index + 1
@@ -105,16 +114,70 @@ final class PlayerModel {
     private var startMode: String { UserDefaults.standard.string(forKey: "playbackMode") ?? "auto" }
     private var autoDownload: Bool { UserDefaults.standard.bool(forKey: "autoDl") }
 
-    /// Looks up the next song's stream address while this one plays, so skipping to it starts sooner.
+    /// Gets the next song ready while this one plays: its song version, its explicit version, its address and its first
+    /// seconds, so skipping to it is immediate.
     private func warmNext() {
         guard queue.indices.contains(index + 1), !downloadMode else { return }
         let n = queue[index + 1]
-        guard n.video != true, !n.isLocalFile, n.id.count >= 11, !downloads.has(n.id), streamCache[n.id] == nil else { return }
-        let q = quality
+        guard Self.streamable(n), !downloads.has(n.id) else { return }
         Task {
-            guard let info = try? await engine.stream(n.id, quality: q) else { return }
-            streamCache = streamCache.filter { Date().timeIntervalSince($0.value.at) < 1200 }
-            streamCache[n.id] = (info, Date())
+            var song = await songVersion(of: n)
+            if ExplicitPreference.enabled, song.explicit != true, let e = try? await explicitCounterpart(for: song) { song = e }
+            guard queue.indices.contains(index + 1), queue[index + 1].id == n.id else { return }      // the queue moved on
+            if song.id != n.id {
+                queue[index + 1] = song
+                manualIDs = manualIDs.map { $0 == n.id ? song.id : $0 }
+            }
+            guard !downloads.has(song.id), let info = await lookUp(song.id) else { return }
+            guard queue.indices.contains(index + 1), queue[index + 1].id == song.id, warmed?.url != info.url else { return }
+            guard let loader = StreamLoader(info, userAgent: mobileUA) else { return }
+            warmed?.loader.stop()
+            warmed = (info.url, loader)
+            loader.warmUp()
+        }
+    }
+
+    /// Looks up addresses for songs that are likely to be tapped next (the best search results, the top of an album).
+    func prepare(_ list: [Track]) {
+        guard !downloadMode else { return }
+        for t in list.prefix(2) where Self.streamable(t) && !downloads.has(t.id) {
+            Task {
+                let song = await songVersion(of: explicitStandIn(t) ?? t)
+                if !downloads.has(song.id) { _ = await lookUp(song.id) }
+            }
+        }
+    }
+
+    private static func streamable(_ t: Track) -> Bool { !t.isLocalFile && t.id.count >= 11 }
+
+    /// An address for a song, remembered for an hour.
+    private func lookUp(_ id: String) async -> StreamInfo? {
+        let key = id + quality
+        if let c = streamCache[key], Date().timeIntervalSince(c.at) < 3600 { return c.info }
+        guard let info = try? await engine.stream(id, quality: quality, quick: true) else { return nil }
+        streamCache = streamCache.filter { Date().timeIntervalSince($0.value.at) < 3600 }
+        streamCache[key] = (info, Date())
+        return info
+    }
+
+    /// Addresses are tied to the network they were issued on, so a change of network starts over.
+    private func watchNetwork() {
+        network.pathUpdateHandler = { @Sendable [weak self] path in
+            let name = path.status == .satisfied ? path.availableInterfaces.first?.name ?? "?" : "none"
+            Task { @MainActor in self?.networkChanged(to: name) }
+        }
+        network.start(queue: DispatchQueue(label: "pulse.network"))
+    }
+    private func networkChanged(to name: String) {
+        defer { networkName = name }
+        guard let before = networkName, before != name else { return }
+        streamCache = [:]
+        warmed?.loader.stop()
+        warmed = nil
+        preferDirect = false
+        Task {
+            await engine.forgetStreams()
+            if isPlaying, name != "none" { warmNext() }
         }
     }
 
@@ -162,10 +225,13 @@ final class PlayerModel {
                 if s == .paused { self.saveState(force: true) }
             }
             .store(in: &bag)
+        player.allowsExternalPlayback = false            // music goes to AirPlay as sound, which also works for streams fed by StreamLoader
         setupRemote()
         restore()
+        watchNetwork()
+        if hasTrack { prepare([current]) }               // pressing play after opening the app starts at once
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            try? await Task.sleep(nanoseconds: 30_000_000_000)     // well clear of the app's own start
             self?.upgradeExplicitVersions()
         }
     }
@@ -459,21 +525,43 @@ final class PlayerModel {
         isLoading = true
         player.pause()
         player.replaceCurrentItem(with: nil)
+        streamLoader?.stop()
+        streamLoader = nil
         updateNowPlaying(force: true)
         saveState(force: true)
         loadTask = Task { await load(t) }
     }
 
-    /// A music video plays as its song version (clean audio, album art), like YouTube Music does. Falls back to the video.
+    /// The song version of a music video (clean audio, album art), like YouTube Music does; the video itself when it has none.
+    private func songVersion(of t: Track) async -> Track {
+        guard t.video == true, Self.streamable(t) else { return t }
+        let path = "/api/counterpart/\(t.id)?title=\(EngineHost.encValue(t.title))&artist=\(EngineHost.encValue(t.artist))&dur=\(EngineHost.enc(clock(Double(t.seconds))))"
+        guard let raw = try? await engine.get(path, as: RawTrack?.self), let song = Track(raw) else { return t }
+        return song
+    }
+
+    /// The explicit copy already known to replace this song.
+    private func explicitStandIn(_ t: Track) -> Track? {
+        guard ExplicitPreference.enabled, t.explicit != true, !downloads.has(t.id) else { return nil }
+        return explicitIndex.version(of: t.id)
+    }
+
+    /// What to actually play for the chosen song. A video's song version gets a moment to turn up; if it is slow, the video plays.
     private func resolveSong(_ t: Track) async -> Track {
-        guard t.video == true, t.id.count >= 11 else { return t }
-        let path = "/api/counterpart/\(t.id)?title=\(EngineHost.enc(t.title))&artist=\(EngineHost.enc(t.artist))&dur=\(EngineHost.enc(clock(Double(t.seconds))))"
-        guard let raw = try? await engine.get(path, as: RawTrack?.self), let song = Track(raw), song.id != t.id else { return t }
+        var song = explicitStandIn(t) ?? t
+        if song.video == true, Self.streamable(song), !downloads.has(song.id) {
+            let asked = song
+            Task { _ = await lookUp(asked.id) }              // at the same time, so falling back to the video costs nothing
+            song = await within(1.5) { await self.songVersion(of: asked) } ?? asked
+            song = explicitStandIn(song) ?? song
+        }
+        guard song.id != t.id, !Task.isCancelled else { return t }
         if queue.indices.contains(index), queue[index].id == t.id { queue[index] = song }
         playingTrack = song
         duration = Double(song.seconds)
-        Task { await updateArtAccent(song) }
-        Task { await loadNowArtwork(song) }
+        let now = song
+        Task { await updateArtAccent(now) }
+        Task { await loadNowArtwork(now) }
         return song
     }
 
@@ -512,6 +600,7 @@ final class PlayerModel {
         streamStallSince = nil
         lastStreamProgress = nil
         recoveryAttempt += 1
+        preferDirect.toggle()                            // the other way in may fare better
         if startMode == "auto" { fallbackStreak += 1 }
         resumeAt = max(0, position - 1)                  // a little context before the stall
         let downloadOnly = recoveryAttempt > 1 || startMode == "download"
@@ -552,9 +641,10 @@ final class PlayerModel {
             return
         }
         do {
-            let info: StreamInfo
-            if freshStream == 0, let c = streamCache.removeValue(forKey: t.id), Date().timeIntervalSince(c.at) < 1200 { info = c.info }   // looked up while the last song played
-            else { info = try await engine.stream(t.id, fresh: freshStream, quality: quality) }
+            var info: StreamInfo
+            let cached = streamCache.removeValue(forKey: t.id + quality)
+            if freshStream == 0, let c = cached, Date().timeIntervalSince(c.at) < 3600 { info = c.info }   // looked up ahead of time
+            else { info = try await engine.stream(t.id, fresh: freshStream, quality: quality, quick: freshStream == 0) }
             try Task.checkCancellation()
             expected = Double(info.approxMs ?? 0) / 1000
             status = "Got an address (\((info.bitrate ?? 0) / 1000) kbps). Trying to stream…"
@@ -564,7 +654,16 @@ final class PlayerModel {
                 songsSinceStreamTry += 1
                 tryStreaming = songsSinceStreamTry % 8 == 0
             }
-            if tryStreaming, let url = URL(string: info.url), let item = await tryStream(url) {
+            var item = tryStreaming ? await stream(info) : nil
+            try Task.checkCancellation()
+            if tryStreaming, item == nil, streamRefused, freshStream == 0 {
+                status = "The address was refused. Getting a fresh one…"
+                info = try await engine.stream(t.id, fresh: 1, quality: quality)
+                try Task.checkCancellation()
+                item = await stream(info)
+                try Task.checkCancellation()
+            }
+            if let item {
                 fallbackStreak = 0
                 streamingItem = item
                 status = "Streaming directly from YouTube"
@@ -592,21 +691,49 @@ final class PlayerModel {
         }
     }
 
-    /// Streams the address with AVPlayer; the item once it is ready to play, nil if it fails or takes too long.
-    private func tryStream(_ url: URL) async -> AVPlayerItem? {
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": mobileUA]])
-        let item = AVPlayerItem(asset: asset)
-        player.replaceCurrentItem(with: item)
-        player.play()
-        for _ in 0..<24 {                                        // up to 6 seconds; a healthy validated address starts much sooner
+
+    /// Plays the address as it arrives, over the app's IPv4 connection or AVPlayer's own, whichever worked last first.
+    /// Returns the item once it is ready to play; nil when both fail or take too long.
+    private func stream(_ info: StreamInfo) async -> AVPlayerItem? {
+        streamRefused = false
+        for direct in preferDirect ? [true, false] : [false, true] {
             if Task.isCancelled { return nil }
-            switch item.status {
-            case .readyToPlay: return item
-            case .failed: return nil
-            default: try? await Task.sleep(nanoseconds: 250_000_000)
+            let item: AVPlayerItem
+            var loader: StreamLoader?
+            if direct {
+                guard let url = URL(string: info.url) else { continue }
+                item = AVPlayerItem(asset: AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": mobileUA]]))
+            } else {
+                guard let l = warmed?.url == info.url ? warmed?.loader : StreamLoader(info, userAgent: mobileUA) else { continue }
+                warmed = nil
+                loader = l
+                item = l.makeItem()
             }
+            streamLoader?.stop()
+            streamLoader = loader
+            if await starts(item) { preferDirect = direct; return item }
+            if Task.isCancelled { return nil }
+            if item.status == .failed { streamRefused = true }
         }
         return nil
+    }
+
+    /// Hands the item to the player and waits until it can play.
+    private func starts(_ item: AVPlayerItem) async -> Bool {
+        player.replaceCurrentItem(with: item)
+        player.play()
+        for _ in 0..<120 {                                       // up to 6 seconds; a healthy address needs a fraction of one
+            if Task.isCancelled { return false }
+            switch item.status {
+            case .readyToPlay:
+                // start with what is there instead of waiting for a comfortable buffer (unless it was paused meanwhile)
+                if player.timeControlStatus == .waitingToPlayAtSpecifiedRate, !item.isPlaybackBufferEmpty { player.playImmediately(atRate: speed) }
+                return true
+            case .failed: return false
+            default: try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+        return false
     }
 
     /// The whole song in a temporary file, fetched with ranged requests over IPv4.
@@ -744,69 +871,55 @@ final class PlayerModel {
 
     // MARK: explicit versions
 
-    /// Finds an explicitly marked copy of the same recording. Title confidence is mandatory; artist and
-    /// duration protect against same-titled covers or remixes.
+    /// Finds an explicitly marked copy of the same recording, and remembers the answer (also when there is none).
     private func explicitCounterpart(for t: Track) async throws -> Track? {
-        let q = SongQuery(title: t.title, artist: t.artist, seconds: t.seconds, explicit: true)
-        var queries = [q.text]
-        if q.alternateText != q.text { queries.append(q.alternateText) }
-        var hits: [Track] = []
-        var seen = Set<String>()
-        var searchWorked = false
-        for query in queries {
-            if let found = try? await engine.search(query) {
-                searchWorked = true
-                for hit in found where seen.insert(hit.id).inserted { hits.append(hit) }
-            }
+        if t.explicit == true { return nil }
+        if explicitIndex.checked(t.id) { return explicitIndex.version(of: t.id) }
+        let q = SongQuery(title: t.title, artist: t.artist)
+        var answered = false
+        for query in q.alternateText == q.text ? [q.text] : [q.alternateText, q.text] {
+            guard let hits = try? await engine.songs(query) else { continue }
+            answered = true
+            if let e = ExplicitPreference.explicitVersion(of: t, in: hits) { explicitIndex.set(t.id, e); return e }
         }
-        guard searchWorked else { throw URLError(.networkConnectionLost) }
-        let explicitHits = hits.filter { $0.explicit == true && $0.id != t.id }
-        guard !explicitHits.isEmpty else { return nil }
-        let ranked = ImportSongMatch.rank(explicitHits, title: t.title, artist: t.artist, seconds: t.seconds, explicit: true)
-        guard ranked.confident, let best = ranked.tracks.first else { return nil }
-        guard abs(best.seconds - t.seconds) <= 12 else { return nil }
-        return best
+        guard answered else { throw URLError(.networkConnectionLost) }
+        explicitIndex.set(t.id, nil)
+        return nil
     }
 
-    /// Upgrades existing library, queue and downloaded songs to explicit variants where YouTube exposes one.
-    /// Runs automatically once for the current library shape after startup, and immediately when the setting is switched on.
+    /// Upgrades library, queue and downloaded songs to explicit variants where YouTube exposes one. After a start it checks a
+    /// few new songs, one at a time and never while a song is loading; switching the setting on checks everything now.
     func upgradeExplicitVersions(manual: Bool = false) {
         guard ExplicitPreference.enabled else { if manual { flash("Explicit versions are off") }; return }
-        guard !explicitUpgradeRunning else { return }
+        if manual { explicitManual = true }
+        guard !explicitUpgradeRunning else { if manual { flash("Checking songs for explicit versions…") }; return }
 
         var candidates: [Track] = []
         var seen = Set<String>()
-        for t in lib.playlists.flatMap(\.tracks) + downloads.tracks + queue + lib.likes + lib.history {
-            guard t.explicit != true, !t.isLocalFile, t.id.count >= 11, seen.insert(t.id).inserted else { continue }
+        for t in queue + lib.playlists.flatMap(\.tracks) + downloads.tracks + lib.likes + lib.history {
+            guard t.explicit != true, Self.streamable(t), seen.insert(t.id).inserted else { continue }
+            if explicitIndex.checked(t.id) && explicitIndex.version(of: t.id) == nil { continue }      // known to have none
             candidates.append(t)
         }
-        guard !candidates.isEmpty else { if manual { flash("Everything already uses explicit versions") }; return }
-
-        let signature = candidates.map { $0.id }.sorted().joined(separator: ",")
-        guard manual || UserDefaults.standard.string(forKey: "explicitScan") != signature else { return }
+        guard !candidates.isEmpty else { explicitManual = false; if manual { flash("Everything already uses explicit versions") }; return }
         explicitUpgradeRunning = true
         if manual { flash("Checking songs for explicit versions…") }
 
         Task {
             var replacements: [String: (old: Track, new: Track)] = [:]
-            var searchFailed = false
             var scanIndex = 0
-            while scanIndex < candidates.count {                     // three lookups at a time
-                let batch = Array(candidates[scanIndex..<min(scanIndex + 3, candidates.count)])
-                await withTaskGroup(of: (Track, Track?, Bool).self) { group in
-                    for old in batch {
-                        group.addTask {
-                            do { return (old, try await self.explicitCounterpart(for: old), false) }
-                            catch { return (old, nil, true) }
-                        }
-                    }
-                    for await (old, found, failed) in group {
-                        if let found { replacements[old.id] = (old, found) }
-                        if failed { searchFailed = true }
-                    }
+            while scanIndex < candidates.count, explicitManual || scanIndex < 40 {
+                while isLoading, !explicitManual { try? await Task.sleep(nanoseconds: 500_000_000) }
+                let batch = Array(candidates[scanIndex..<min(scanIndex + (explicitManual ? 3 : 1), candidates.count)])
+                await withTaskGroup(of: (Track, Track?).self) { group in
+                    for old in batch { group.addTask { (old, try? await self.explicitCounterpart(for: old)) } }
+                    for await (old, found) in group { if let found { replacements[old.id] = (old, found) } }
                 }
-                scanIndex += 3
+                scanIndex += batch.count
+                if !explicitManual { try? await Task.sleep(nanoseconds: 700_000_000) }
             }
+            let manual = explicitManual
+            explicitManual = false
 
             guard ExplicitPreference.enabled else { explicitUpgradeRunning = false; return }
 
@@ -840,7 +953,6 @@ final class PlayerModel {
                 if touched { changed += 1 }
             }
             if changed > 0 { saveState(force: true) }
-            if !searchFailed { UserDefaults.standard.set(signature, forKey: "explicitScan") }
             explicitUpgradeRunning = false
             if manual || changed > 0 {
                 flash(changed == 0 ? "No explicit versions found" : "Updated \(changed) song\(changed == 1 ? "" : "s") to explicit versions")
@@ -1002,7 +1114,13 @@ final class PlayerModel {
     }
 
     /// Near the end of the queue, ask the engine for songs like the current one and add them (once per song).
-    private func extendQueueIfNeeded(_ t: Track) { Task { await topUp() } }
+    /// It waits for the song itself to start first, so the lookups do not compete with it.
+    private func extendQueueIfNeeded(_ t: Track) {
+        Task {
+            for _ in 0..<50 { if isLoading { try? await Task.sleep(nanoseconds: 100_000_000) } else { break } }
+            if current.id == t.id || isLoading == false { await topUp() }
+        }
+    }
 
     /// Songs like this one: from Last.fm's similar tracks (matched on YouTube Music), falling back to YouTube Music's own radio.
     private static func songsLike(_ s: Track, lastFM: Bool, engine: EngineHost) async -> [Track] {

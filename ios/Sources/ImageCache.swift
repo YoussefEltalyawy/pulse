@@ -77,11 +77,14 @@ struct CachedImage: View {
     let url: URL?
     var maxPixels: CGFloat = 600
     @State private var img: UIImage?
+    @State private var shown: URL?                 // what `img` is a picture of
 
     init(url: URL?, maxPixels: CGFloat = 600) {
         self.url = url
         self.maxPixels = maxPixels
-        _img = State(initialValue: url.flatMap { ImageCache.shared.image($0, maxPixels: maxPixels) })
+        let cached = url.flatMap { ImageCache.shared.image($0, maxPixels: maxPixels) }
+        _img = State(initialValue: cached)
+        _shown = State(initialValue: cached == nil ? nil : url)
     }
 
     var body: some View {
@@ -93,12 +96,20 @@ struct CachedImage: View {
             }
         }
         .task(id: url) {
-            guard let u = url else { img = nil; return }
-            if let c = ImageCache.shared.image(u, maxPixels: maxPixels) { img = c; return }
-            let loaded = await ImageCache.shared.load(u, maxPixels: maxPixels)
-            withAnimation(.easeOut(duration: 0.2)) { img = loaded }
+            guard let u = url else { img = nil; shown = nil; return }
+            if let c = ImageCache.shared.image(u, maxPixels: maxPixels) { img = c; shown = u; return }
+            // a row that now shows something else must not keep the last picture up while the new one loads;
+            // another size of the same picture may
+            if Self.picture(shown) != Self.picture(u) { img = nil; shown = nil }
+            guard let loaded = await ImageCache.shared.load(u, maxPixels: maxPixels), !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { img = loaded; shown = u }
         }
     }
+}
+
+extension CachedImage {
+    /// An image address without its size, so two sizes of one picture count as the same.
+    static func picture(_ u: URL?) -> String? { u?.absoluteString.replacingOccurrences(of: "=w\\d+-h\\d+.*$", with: "", options: .regularExpression) }
 }
 
 /// The gear that opens Settings. It sits in the top bar of every tab so it is always in reach.

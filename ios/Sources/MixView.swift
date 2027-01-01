@@ -388,7 +388,7 @@ struct StationBuilder: View {
                             if on { chosen.removeAll { $0.id == c.id } } else if chosen.count < 5 { chosen.append(c) } else { player.notify("Up to 5 artists") }
                         } label: {
                             HStack(spacing: 12) {
-                                RemoteSquare(url: c.url, px: 150).frame(width: 44, height: 44).clipShape(Circle())
+                                RemoteSquare(url: sizedURL(ArtistImages.shared.photo(c), 400), px: 150).frame(width: 44, height: 44).clipShape(Circle())
                                 Text(c.title).foregroundStyle(Color.primary)
                                 Spacer()
                                 Image(systemName: on ? "checkmark.circle.fill" : "plus.circle").foregroundStyle(on ? Theme.accent : Theme.muted).font(.title3)

@@ -119,7 +119,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Playback")
                 } footer: {
-                    Text("Similar songs are added when your queue is about to end. Dynamic queue stops lining up an artist you keep skipping. Skipping uses SponsorBlock to jump over intros, outros and talking in music videos. YouTube videos help with niche songs that are not on YouTube Music. Prefer explicit versions is on by default; Pulse checks existing playlists and downloads for explicit variants and replaces them when a confident match exists.")
+                    Text("Similar songs are added when your queue is about to end. Dynamic queue stops lining up an artist you keep skipping. Skipping uses SponsorBlock to jump over intros, outros and talking in music videos. YouTube videos help with niche songs that are not on YouTube Music. Prefer explicit versions shows and plays the explicit copy of a song wherever there is one, in search, radio, queues and albums, and replaces clean copies in your playlists and downloads.")
                 }
 
                 Section {

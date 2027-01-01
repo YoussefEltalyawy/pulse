@@ -101,7 +101,7 @@ extension Bridge {
     /// Search, browse and suggestions don't need the fresh IPv4 connection that stream addresses do, so they reuse one
     /// kept-alive, compressed connection: far faster than a new TLS handshake and an uncompressed reply per request.
     nonisolated static func pooled(_ url: URL) -> Bool {
-        guard url.host == "music.youtube.com" else { return false }
+        guard url.host == "www.youtube.com" || url.host == "music.youtube.com" else { return false }      // the engine uses www
         let p = url.path
         return p.hasPrefix("/youtubei/v1/") && !p.contains("/player") && !p.contains("/reel")
     }
@@ -125,7 +125,7 @@ func pooledRequest(url: URL, method: String, headers: [String: String], body: Da
     req.httpBody = body
     do {
         let (data, resp) = try await Bridge.session.data(for: req)
-        guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard let http = resp as? HTTPURLResponse, http.statusCode != 403, http.statusCode != 429 else { throw URLError(.badServerResponse) }
         var head: [String: String] = [:]
         for (k, v) in http.allHeaderFields {
             let key = String(describing: k).lowercased()
@@ -164,9 +164,8 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Task { @MainActor in                           // warm up the YouTube session so the first search is quick
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            _ = try? await self.get("/api/suggest?q=music", as: [String].self)
+        Task { @MainActor in                           // open the YouTube sessions now, so the first search and the first song are quick
+            _ = try? await self.call("return await window.host.warm(l)", ["l": Self.loc()])
         }
         loaded = true
         waiters.forEach { $0.resume() }
@@ -214,7 +213,7 @@ final class EngineHost: NSObject, WKNavigationDelegate {
         return false
     }
 
-    private func call(_ body: String, _ args: [String: Any], retried: Bool = false) async throws -> Data {
+    fileprivate func call(_ body: String, _ args: [String: Any], retried: Bool = false) async throws -> Data {
         try await waitLoaded()
         if !(await hostReady()) && !retried { await reload(); return try await call(body, args, retried: true) }
         do {
@@ -254,6 +253,13 @@ final class EngineHost: NSObject, WKNavigationDelegate {
         return try JSONDecoder().decode(T.self, from: data)
     }
     static func enc(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s }
+
+    /// For text someone typed: "&", "+" and "#" are encoded too, so "R&B" is not cut off at "R".
+    nonisolated static func encValue(_ s: String) -> String {
+        var ok = CharacterSet.urlQueryAllowed
+        ok.remove(charactersIn: "&+=#?")
+        return s.addingPercentEncoding(withAllowedCharacters: ok) ?? s
+    }
 
     // MARK: Google account (device-code sign-in)
     func isSignedIn() async -> Bool {
@@ -299,23 +305,36 @@ final class EngineHost: NSObject, WKNavigationDelegate {
         return raw.compactMap { Track($0) }
     }
     func lyrics(for t: Track) async throws -> Lyrics {
-        try await get("/api/lyrics/\(t.id)?title=\(Self.enc(t.title))&artist=\(Self.enc(t.artist))&dur=\(t.seconds)")
+        try await get("/api/lyrics/\(t.id)?title=\(Self.encValue(t.title))&artist=\(Self.encValue(t.artist))&dur=\(t.seconds)")
     }
+
+    private var videosOn: Bool { UserDefaults.standard.object(forKey: "ytVideos") == nil || UserDefaults.standard.bool(forKey: "ytVideos") }
+
+    /// Everything for the search page in one call, best match first.
+    func find(_ q: String) async throws -> SearchResults {
+        let raw: RawFind = try await get("/api/find?q=\(Self.encValue(q))&videos=\(videosOn ? 1 : 0)")
+        return SearchResults(raw)
+    }
+
+    /// YouTube Music songs only (no videos), for looking up one known song.
+    func songs(_ q: String) async throws -> [Track] { try await search(q, filter: "songs") }
 
     func search(_ q: String) async throws -> [Track] {
         func merged(_ query: String) async throws -> [Track] {
+            let wantVideos = videosOn
+            async let extra = wantVideos ? try? await search(query, filter: "videos") : nil
             let songs = try await search(query, filter: "songs")
-            guard UserDefaults.standard.object(forKey: "ytVideos") == nil || UserDefaults.standard.bool(forKey: "ytVideos") else { return songs }
-            guard let videos = try? await search(query, filter: "videos") else { return songs }
+            guard let videos = await extra else { return songs }
             var seen = Set(songs.map { $0.id })
             return songs + videos.filter { seen.insert($0.id).inserted }
         }
 
-        var hits = try await merged(q)
         // A pasted Spotify-style title often includes "(feat. …)". YouTube can treat that long form as a
         // clean edit and hide the main explicit album version, so explicitly preferring users get one broader retry.
         let alternate = SongQuery(title: q, artist: "").alternateText
-        if ExplicitPreference.enabled, alternate != q, let extra = try? await merged(alternate) {
+        async let second = ExplicitPreference.enabled && alternate != q ? try? await merged(alternate) : nil
+        var hits = try await merged(q)
+        if let extra = await second {
             var seen = Set(hits.map { $0.id })
             hits.append(contentsOf: extra.filter { seen.insert($0.id).inserted })
         }
@@ -323,7 +342,7 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     }
 
     private func search(_ q: String, filter: String) async throws -> [Track] {
-        let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
+        let enc = Self.encValue(q)
         let data = try await call("return await window.host.api(p)", ["p": withLoc("/api/search?q=\(enc)&filter=\(filter)&limit=20")])
         return try JSONDecoder().decode([RawTrack].self, from: data).compactMap { Track($0) }
     }
@@ -341,10 +360,16 @@ final class EngineHost: NSObject, WKNavigationDelegate {
         return out
     }
 
-    func stream(_ id: String, fresh: Int = 0, quality: String = "high") async throws -> StreamInfo {
-        let data = try await call("return await window.host.stream(id, fresh, q)", ["id": id, "fresh": fresh, "q": quality])
+    /// `quick` returns the address without testing it first, for playing at once; ask again with `fresh: 1` if it is refused.
+    func stream(_ id: String, fresh: Int = 0, quality: String = "high", quick: Bool = false) async throws -> StreamInfo {
+        let data = try await call("return await window.host.stream(id, fresh, q, quick)", ["id": id, "fresh": fresh, "q": quality, "quick": quick])
         return try JSONDecoder().decode(StreamInfo.self, from: data)
     }
+}
+
+extension EngineHost {
+    /// Stream addresses only work on the network they were issued on.
+    func forgetStreams() async { _ = try? await call("return await window.host.forgetStreams()", [:]) }
 }
 
 /// Puts the hidden web view in the view tree (a web view that is not on screen can have its timers paused).

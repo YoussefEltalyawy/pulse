@@ -34,7 +34,8 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
   const getYT = (loc) => {
     const key = cleanLoc(loc);
     if (!sessions.has(key)) {
-      const p = Innertube.create({ fetch: doFetch, location: key || undefined, lang: "en", retrieve_player: false })
+      // The extra "config" request only matters to the WEB client, which is never used here; skipping it halves the cold start.
+      const p = Innertube.create({ fetch: doFetch, location: key || undefined, lang: "en", retrieve_player: false, retrieve_innertube_config: false })
         .catch((e) => { sessions.delete(key); throw e; });
       sessions.set(key, p);
     }
@@ -68,7 +69,8 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
   }
 
   /* ---------- shaping (mirrors backend/main.py) ---------- */
-  const coll = (kind, id, title, subtitle, thumbnail) => ({ kind, id, title, subtitle: subtitle || "", thumbnail: thumbnail || null });
+  const coll = (kind, id, title, subtitle, thumbnail, explicit) => ({ kind, id, title, subtitle: subtitle || "", thumbnail: thumbnail || null, ...(explicit ? { explicit: true } : {}) });
+  const hasExplicit = (badges) => (badges || []).some((b) => b.icon_type === "MUSIC_EXPLICIT_BADGE" || /explicit/i.test(b.accessibility?.accessibility_data?.label || b.label || ""));
 
   /** A song or video from a search / playlist / album row (MusicResponsiveListItem). */
   function trackFromList(it, fb = {}) {
@@ -88,7 +90,7 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
       }
     }
     if (!artists.length && fb.artists) { artists = fb.artists; artistIds = fb.artistIds || []; }
-    const explicit = (it.badges || []).some((b) => b.icon_type === "MUSIC_EXPLICIT_BADGE" || /explicit/i.test(b.accessibility?.accessibility_data?.label || b.label || ""));
+    const explicit = hasExplicit(it.badges);
     return {
       videoId: id,
       title: T(it.title) || T(it.flex_columns?.[0]?.title),
@@ -111,6 +113,7 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
       album: v.album?.name ?? null, albumId: v.album?.id ?? null,
       duration: v.duration?.text ?? null, thumbnail: last(v.thumbnail),
       ...(/_(OMV|UGC)$/.test(v.endpoint?.payload?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType || "") ? { video: true } : {}),
+      ...(hasExplicit(v.badges) ? { explicit: true } : {}),
     };
   }
   const cleanSubtitle = (s) => (s || "").split(" • ").filter((p, i) => !(i === 0 && /^(single|album|ep|playlist|song|video|artist)$/i.test(p))).join(", ");
@@ -140,6 +143,169 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
     return dedupe(items.map((it) => (["song", "video"].includes(it.item_type) ? trackFromList(it) : null)).filter(Boolean), "videoId").slice(0, limit);
   };
 
+  /* ---------- the search page: one call, everything on it, best match first ---------- */
+  const PARAMS = { songs: "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D", videos: "EgWKAQIQAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D", albums: "EgWKAQIYAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D" };
+  const rawSearch = async (yt, query, params) => (await yt.actions.execute("/search", { query, ...(params ? { params: decodeURIComponent(params) } : {}), client: "YTMUSIC", parse: false })).data;
+  const rawExplicit = (badges) => (badges || []).some((b) => b.musicInlineBadgeRenderer?.icon?.iconType === "MUSIC_EXPLICIT_BADGE");
+  /** Lower case, no accents or Arabic vowel marks, one spelling for alef / ya / ta marbuta, words only. */
+  const fold = (x) => String(x || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f\u064b-\u065f\u0670\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const words = (x) => fold(x).split(" ").filter(Boolean);
+  /** "2.1B views" → 2100000000 */
+  const countOf = (x) => { const m = /([\d.,]+)\s*([KMB])?\s*(?:plays|views)/i.exec(x || ""); return m ? Number(m[1].replace(/,/g, "")) * ({ K: 1e3, M: 1e6, B: 1e9 }[(m[2] || "").toUpperCase()] || 1) : 0; };
+
+  /** One raw search row: { type, track | coll, artistIds, plays, year }. */
+  function rawRow(x) {
+    const cols = (x.flexColumns || []).map((c) => c.musicResponsiveListItemFlexColumnRenderer?.text);
+    const title = rawText(cols[0]), runs = cols[1]?.runs || [];
+    const parts = rawText(cols[1]).split(" • ").map((p) => p.trim()).filter(Boolean);
+    const bid = x.navigationEndpoint?.browseEndpoint?.browseId || "";
+    const watch = collect(x.overlay, "watchEndpoint")[0] || cols[0]?.runs?.[0]?.navigationEndpoint?.watchEndpoint;
+    const vid = x.playlistItemData?.videoId || watch?.videoId;
+    const thumb = last(x.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails);
+    const linked = (pre) => runs.filter((r) => String(r.navigationEndpoint?.browseEndpoint?.browseId || "").startsWith(pre));
+    const people = linked("UC"), artistIds = people.map((r) => r.navigationEndpoint.browseEndpoint.browseId);
+    const kindWord = /^(song|video|artist|album|single|ep|playlist|episode|podcast|profile)$/i.test(parts[0] || "") ? parts[0].toLowerCase() : "";
+    const rest = kindWord ? parts.slice(1) : parts;
+    const year = rest.find((p) => /^\d{4}$/.test(p)) || "";
+    const explicit = rawExplicit(x.badges);
+    if (!title) return null;
+    if (bid.startsWith("MPREb")) {
+      const type = ["single", "ep"].includes(kindWord) ? kindWord : "album";
+      return { type, artistIds, year, coll: coll("album", bid, title, rest.filter((p) => p !== year).concat(year || []).join(" · "), thumb, explicit) };
+    }
+    if (bid.startsWith("UC")) return kindWord === "artist" ? { type: "artist", artistIds, coll: coll("artist", bid, title, "", thumb) } : null;
+    if (bid.startsWith("VL")) return { type: "playlist", artistIds, coll: coll("playlist", stripVL(bid), title, rest[0] || "", thumb) };
+    if (!vid || bid || ["episode", "podcast"].includes(kindWord)) return null;
+    const mvt = watch?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType || "";
+    if (/PODCAST/.test(mvt) || (!kindWord && /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(rest[0] || ""))) return null;       // a podcast episode
+    const isNumber = (p) => /^(\d+:)?\d+:\d{2}$/.test(p) || countOf(p) > 0;
+    const named = rest.find((p) => !isNumber(p)) || "";
+    const album = linked("MPREb")[0];
+    return {
+      type: "track", artistIds, plays: Math.max(countOf(rawText(cols[2])), ...rest.map(countOf), 0),
+      track: {
+        videoId: vid, title, artists: people.length ? people.map((r) => r.text) : named ? named.split(/,\s*|\s+&\s+/) : [], artistIds,
+        album: album?.text ?? null, albumId: album?.navigationEndpoint?.browseEndpoint?.browseId ?? null,
+        duration: rest.find((p) => /^(\d+:)?\d+:\d{2}$/.test(p)) ?? null, thumbnail: thumb,
+        ...(mvt ? (/_ATV$/.test(mvt) ? {} : { video: true }) : kindWord === "video" ? { video: true } : {}), ...(explicit ? { explicit: true } : {}),
+      },
+    };
+  }
+
+  /** YouTube Music's "Top result" card, in the same shape as a row. */
+  function topCard(data) {
+    const c = collect(data, "musicCardShelfRenderer")[0], run = c?.title?.runs?.[0];
+    if (!run) return null;
+    const nav = run.navigationEndpoint || {}, runs = c.subtitle?.runs || [];
+    return rawRow({
+      flexColumns: [{ musicResponsiveListItemFlexColumnRenderer: { text: { runs: [run] } } }, { musicResponsiveListItemFlexColumnRenderer: { text: { runs } } }],
+      navigationEndpoint: nav.browseEndpoint ? nav : undefined, thumbnail: c.thumbnail, badges: c.subtitleBadges,
+    });
+  }
+
+  /** How well one typed word fits one word of a title: 1 exact, less for an unfinished word or a typo. */
+  function wordFit(q, w) {
+    if (q === w) return 1;
+    if (q.length >= 2 && w.startsWith(q)) return 0.9;
+    const slack = Math.min(q.length, w.length) >= 8 ? 2 : Math.min(q.length, w.length) >= 4 ? 1 : 0;
+    if (!slack || Math.abs(q.length - w.length) > slack) return 0;
+    let row = Array.from({ length: w.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= q.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= w.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (q[i - 1] === w[j - 1] ? 0 : 1));
+      row = next;
+    }
+    return row[w.length] <= slack ? 0.8 : 0;
+  }
+  const best = (q, list) => list.reduce((m, w) => Math.max(m, wordFit(q, w)), 0);
+  const arabic = (x) => /[\u0600-\u06ff]/.test(x);
+  const VARIANT = /\b(remix|cover|karaoke|slowed|sped|speed|reverb|instrumental|parody|8d|nightcore|tribute|lofi|lo fi|mashup|reaction|reacts|live|acoustic|clean|edit|edits|ringtone|lyrics?|piano|originally performed|in the style of|made famous)\b/;
+  const bareTitle = (x) => fold(String(x).replace(/[\(\[][^\)\]]*[\)\]]/g, " "));
+  const sameSong = (a, b) => bareTitle(a.title) === bareTitle(b.title) && a.artists.some((x) => b.artists.some((y) => fold(x) === fold(y)));
+
+  /**
+   * Orders songs by what was typed. YouTube's own order often puts small covers above the famous original, so its order is
+   * only one signal: the words typed (in the title or the artist), how often a song is played, and whether it is a remix,
+   * cover or karaoke version nobody asked for count as well.
+   */
+  function rankTracks(q, rows, top) {
+    const qw = words(q), fq = fold(q);
+    const score = (r) => {
+      const t = r.track, tw = words(t.title), aw = words(t.artists.join(" ")), bw = words(bareTitle(t.title));
+      const fits = qw.map((w) => Math.max(best(w, tw), best(w, aw)));
+      let cover = fits.reduce((a, b) => a + b, 0) / Math.max(1, qw.length);
+      // "تملي معاك" finds "Tamally Maak": the letters can't be compared, so trust YouTube's order instead
+      if (arabic(q) !== arabic(t.title + t.artists.join(""))) cover = Math.max(cover, 0.9 - 0.03 * r.pos);
+      const left = bw.filter((w) => !qw.some((x) => wordFit(x, w))).length;            // title words nobody typed
+      const inTitle = qw.some((w) => best(w, bw));
+      let s = 2.4 * cover + (inTitle && bw.length ? 0.7 * (1 - left / bw.length) : 0) + 1.5 * Math.log10(1 + (r.plays || 0)) / 9.5 + 0.6 / (1 + 0.2 * r.pos);
+      const extra = VARIANT.exec(fold(t.title));
+      if (extra && !fq.includes(extra[1])) s -= 0.6;
+      if (t.video) s -= 0.35;
+      if (t.video && /^(\d+:\d+:\d+|[2-9]\d:\d+)$/.test(t.duration || "")) s -= 0.5;      // hour-long compilations
+      if (top?.track && (t.videoId === top.track.videoId || sameSong(t, top.track))) s += 0.7;
+      if (top?.type === "artist" && r.artistIds.includes(top.coll.id)) s += 0.5;
+      return s;
+    };
+    return rows.map((r, i) => ({ r, i, s: score(r) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.r);
+  }
+
+  /** Rows from the mixed search carry no length or album; one batch request fills them in. */
+  async function fillIn(yt, rows) {
+    const missing = rows.filter((r) => !r.track.duration).slice(0, 24);
+    if (!missing.length) return;
+    const d = (await yt.actions.execute("/music/get_queue", { videoIds: missing.map((r) => r.track.videoId), client: "YTMUSIC", parse: false })).data;
+    const byId = new Map(collect(d, "playlistPanelVideoRenderer").map((v) => [v.videoId, v]));
+    for (const { track: t } of missing) {
+      const v = byId.get(t.videoId);
+      if (!v) continue;
+      t.duration = rawText(v.lengthText) || null;
+      const al = (v.longBylineText?.runs || []).find((r) => String(r.navigationEndpoint?.browseEndpoint?.browseId || "").startsWith("MPREb"));
+      if (al && !t.album) { t.album = al.text; t.albumId = al.navigationEndpoint.browseEndpoint.browseId; }
+      if (rawExplicit(v.badges)) t.explicit = true;
+    }
+  }
+
+  H.find = async ({ q, videos = true, loc }) => cached(`find:${fold(q)}:${videos}:${loc}`, 10 * 60e3, async () => {
+    const yt = await getYT(loc);
+    const rowsOf = (d) => collect(d, "musicResponsiveListItemRenderer").map(rawRow).filter(Boolean);
+    const jobs = await Promise.allSettled([rawSearch(yt, q), rawSearch(yt, q, PARAMS.songs), videos ? rawSearch(yt, q, PARAMS.videos) : null]);
+    if (jobs[0].status === "rejected" && jobs[1].status === "rejected") throw jobs[1].reason;
+    const [mixedData, songData, videoData] = jobs.map((j) => (j.status === "fulfilled" ? j.value : null));
+    const top = mixedData ? topCard(mixedData) : null;
+    const mixed = mixedData ? rowsOf(mixedData) : [];
+    if (top?.coll?.kind === "artist") for (const r of mixed) if (r.track && !r.track.artists.length) { r.track.artists = [top.coll.title]; r.artistIds.push(top.coll.id); }
+
+    const rows = new Map();
+    const add = (list) => list.filter((r) => r.track).forEach((r, pos) => {
+      const had = rows.get(r.track.videoId);
+      if (!had) { rows.set(r.track.videoId, { ...r, pos }); return; }
+      had.pos = Math.min(had.pos, pos); had.plays = Math.max(had.plays, r.plays);
+      for (const k of ["duration", "album", "albumId", "explicit"]) had.track[k] ??= r.track[k];
+    });
+    if (songData) add(rowsOf(songData));
+    if (top?.track) add([top]);
+    add(mixed);
+    if (videoData) add(rowsOf(videoData).slice(0, 10));
+
+    let list = [...rows.values()].filter((r) => r.track.artists.length);
+    if (!videos) list = list.filter((r) => !r.track.video || r.track.videoId === top?.track?.videoId);
+    const ranked = rankTracks(q, list, top);
+    // a music video is left out when its song is in the list as well
+    const songs = ranked.filter((r) => !r.track.video || !ranked.some((o) => !o.track.video && sameSong(o.track, r.track))).slice(0, 40);
+    await fillIn(yt, songs).catch(() => {});
+
+    const kind = (k) => dedupe([top, ...mixed].filter((r) => r?.coll?.kind === k).map((r) => r.coll), "id");
+    const close = (c) => words(q).some((w) => best(w, words(c.title)));
+    let artists = kind("artist");
+    if (!artists.length) artists = await H.artistsSearch({ q, loc }).catch(() => []);
+    // the artist behind the best song belongs here too, ahead of strangers who share a word of the name
+    const weight = (c) => (c.id === top?.coll?.id ? 3 : songs[0]?.artistIds.includes(c.id) ? 2 : close(c) ? 1 : 0);
+    artists = artists.map((c, i) => ({ c, i })).sort((a, b) => weight(b.c) - weight(a.c) || a.i - b.i).map((x) => x.c);
+    return { top: top?.coll ?? null, songs: songs.map((r) => r.track), artists: artists.slice(0, 10), albums: kind("album").slice(0, 12), playlists: kind("playlist").slice(0, 10) };
+  });
+
   /** A genre / mood / style by name: its songs and playlists, found with two searches (for the Mix tab). */
   H.genre = async ({ q, loc }) => cached(`genre:${q.toLowerCase()}:${loc}`, 20 * 60e3, async () => {
     const yt = await getYT(loc);
@@ -167,8 +333,10 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
     for (const t of found) {
       const nt = norm(t.title);
       const titleScore = nt === want ? 3 : nt && (nt.includes(want) || want.includes(nt)) ? 1 : 0;
+      const artistFits = t.artists.some((a) => { const na = norm(a); return na && wa && (na.includes(wa) || wa.includes(na)); });
+      if (wa && !artistFits) continue;                       // a cover can share the title and the length
       const score = titleScore
-        + (t.artists.some((a) => { const na = norm(a); return na && wa && (na.includes(wa) || wa.includes(na)); }) ? 2 : 0)
+        + (artistFits ? 2 : 0)
         + (wd && t.duration && Math.abs(secs(t.duration) - wd) <= 6 ? 2 : 0);
       // Artist + length alone is not enough: two different songs by one artist can share both,
       // which made some chosen videos silently turn into another song.
@@ -324,9 +492,68 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
     const h = a.header, name = T(h?.title), thumb = last(h?.thumbnail?.contents);
     const sec = (re) => (a.sections || []).find((s) => re.test(T(s.header?.title ?? s.title)));
     const songs = (sec(/top songs/i)?.contents || []).map((it) => trackFromList(it, { artists: [name], artistIds: [id], thumbnail: thumb })).filter(Boolean);
-    const albums = (sec(/^albums$/i)?.contents || []).map((it) => collFromTwoRow(it, "album")).filter(Boolean);
-    return { kind: "artist", title: name, thumbnail: thumb, subtitle: "", meta: "", tracks: songs, albums, radioVideoId: songs[0]?.videoId ?? null };
+    const shelf = (re) => (sec(re)?.contents || []).map((it) => collFromTwoRow(it, "album")).filter(Boolean);
+    return { kind: "artist", title: name, thumbnail: thumb, subtitle: "", meta: "", tracks: songs, albums: shelf(/^albums$/i), singles: shelf(/^singles/i), radioVideoId: songs[0]?.videoId ?? null };
   };
+
+  /**
+   * Everything an artist has released. The artist page itself only carries the first ten albums and ten singles; the rest
+   * are behind each shelf's "More" button. An album search by name adds releases credited to the same artist id that
+   * YouTube leaves off the page.
+   */
+  H.discography = async ({ id, loc }) => cached(`disco:${id}:${loc}`, 30 * 60e3, async () => {
+    const yt = await getYT(loc);
+    const page = await rawBrowse(yt, { browseId: id });
+    const name = rawText(collect(page.header, "title")[0]);
+    const shelves = collect(page, "musicCarouselShelfRenderer").map((s) => ({ head: s.header?.musicCarouselShelfBasicHeaderRenderer, s }));
+    const release = (x) => {
+      const bid = x.navigationEndpoint?.browseEndpoint?.browseId;
+      if (!bid?.startsWith("MPREb")) return null;
+      const parts = rawText(x.subtitle).split(" • ").map((p) => p.trim()).filter(Boolean);
+      return { type: parts.find((p) => /^(album|single|ep)$/i.test(p))?.toLowerCase() || "", c: coll("album", bid, rawText(x.title), parts.filter((p) => !/^album$/i.test(p)).join(" · "), last(x.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails), rawExplicit(x.subtitleBadges)) };
+    };
+    async function whole(re) {
+      const sh = shelves.find((x) => re.test(rawText(x.head?.title)));
+      if (!sh) return [];
+      const first = collect(sh.s, "musicTwoRowItemRenderer").map(release).filter(Boolean);
+      const more = sh.head?.moreContentButton?.buttonRenderer?.navigationEndpoint?.browseEndpoint;
+      if (!more?.browseId) return first;
+      try {
+        const all = collect(await rawBrowse(yt, { browseId: more.browseId, params: more.params }), "musicTwoRowItemRenderer").map(release).filter(Boolean);
+        return all.length >= first.length ? all : first.concat(all);
+      } catch { return first; }
+    }
+    const searched = async () => {
+      const found = collect(await rawSearch(yt, name, PARAMS.albums), "musicResponsiveListItemRenderer");
+      return found.map(rawRow).filter((r) => r?.coll?.kind === "album" && r.artistIds.includes(id))
+        .map((r) => ({ type: r.type, c: { ...r.coll, subtitle: [r.type === "album" ? "" : r.type === "ep" ? "EP" : "Single", r.year].filter(Boolean).join(" · ") } }));
+    };
+    // the full "Top songs" list names the album of every song
+    const fromSongs = async () => {
+      const more = collect(page, "musicShelfRenderer")[0]?.bottomEndpoint?.browseEndpoint;
+      if (!more?.browseId) return [];
+      const rows = collect(await rawBrowse(yt, { browseId: more.browseId, params: more.params }), "musicResponsiveListItemRenderer");
+      return rows.map((x) => {
+        const runs = (x.flexColumns || []).map((c) => c.musicResponsiveListItemFlexColumnRenderer?.text?.runs || []), to = (r) => String(r?.navigationEndpoint?.browseEndpoint?.browseId || "");
+        const album = runs.flat().find((r) => to(r).startsWith("MPREb")), by = runs.flat().find((r) => to(r).startsWith("UC"));
+        if (!album || to(by) !== id) return null;
+        const single = bareTitle(album.text) === bareTitle(rawText(x.flexColumns[0].musicResponsiveListItemFlexColumnRenderer?.text));
+        return { type: single ? "single" : "album", c: coll("album", to(album), album.text, single ? "Single" : "", last(x.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails)) };
+      }).filter(Boolean);
+    };
+    const [a, s, found, linked] = await Promise.all([whole(/^albums$/i), whole(/^singles/i), searched().catch(() => []), fromSongs().catch(() => [])]);
+    const plain = (r) => fold(r.c.title.replace(/[\(\[]feat[^\)\]]*[\)\]]/gi, " "));
+    const known = new Set([...a, ...s, ...found].map(plain));
+    const extra = found.concat(linked.filter((r) => !known.has(plain(r)) && known.add(plain(r))));
+    const year = (r) => Number(/\b(19|20)\d{2}\b/.exec(r.c.subtitle)?.[0]) || 0;
+    const seen = new Set([...a, ...s].map((r) => r.c.id)), names = new Set([...a, ...s].map((r) => fold(r.c.title) + year(r)));
+    const late = extra.filter((r) => !seen.has(r.c.id) && !names.has(fold(r.c.title) + year(r)));
+    const tidy = (list, add) => {
+      const all = add.length ? list.concat(add).map((r, i) => ({ r, i })).sort((x, y) => year(y.r) - year(x.r) || x.i - y.i).map((x) => x.r) : list;
+      return dedupe(all.map((r) => r.c), "id");
+    };
+    return { albums: tidy(a, late.filter((r) => r.type === "album")), singles: tidy(s, late.filter((r) => r.type !== "album")) };
+  });
 
   H.artistsSearch = async ({ q, loc }) => {
     const yt = await getYT(loc);
@@ -485,6 +712,8 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
     const [, name, arg] = seg;
     switch (name) {
       case "search": return H.search({ q: p.get("q") || "", filter: p.get("filter") || "songs", limit: Number(p.get("limit")) || 40, loc });
+      case "find": return H.find({ q: p.get("q") || "", videos: p.get("videos") !== "0", loc });
+      case "discography": return H.discography({ id: arg, loc });
       case "suggest": return H.suggest({ q: p.get("q") || "", loc });
       case "genre": return H.genre({ q: p.get("q") || "", loc });
       case "counterpart": return H.counterpart({ id: arg, title: p.get("title") || "", artist: p.get("artist") || "", dur: p.get("dur") || "", loc });
@@ -533,9 +762,28 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
     if (st !== 200 && st !== 206) return st;
     return endSt;
   }
-  async function resolveStream(id, quality = "high", fresh = false) {
+  const pending = new Map();                                  // lookups under way, so tapping a song that is being warmed up joins in
+  /**
+   * quick: hand out VISIONOS's address without checking it first. The player finds out just as fast whether it works, and
+   * a healthy address (nearly always) starts one round of connections sooner. Call again with fresh = 1 when it is refused.
+   */
+  function resolveStream(id, quality = "high", fresh = false, quick = false) {
+    const key = `${id}:${quality}:${quick}`;
+    if (!fresh && pending.has(key)) return pending.get(key);
+    const job = findStream(id, quality, fresh, quick);
+    if (fresh) return job;
+    pending.set(key, job);
+    const done = () => pending.delete(key);
+    job.then(done, done);
+    return job;
+  }
+  /** Addresses belong to the network they were issued on; forget them when the phone changes network. */
+  const forgetStreams = () => streams.clear();
+  /** Opens the sessions ahead of the first search and the first song. */
+  const warm = async (loc) => { await Promise.all([getYT(""), getYT(loc)]); };
+  async function findStream(id, quality, fresh, quick) {
     const key = `${id}:${quality}`, hit = streams.get(key);
-    if (!fresh && hit && hit.expires > now() + 60e3) return hit;
+    if (!fresh && hit && hit.expires > now() + 60e3 && (quick || !hit.unchecked)) return hit;
     streams.delete(key);
     if (fresh >= 2) sessions.delete("");
     let lastErr = null, refused = false;
@@ -558,7 +806,8 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
         const url = pick.url || (await pick.decipher?.(yt.session.player));
         if (!url) { lastErr = new Error(`${tag}: no direct url`); errs.push(lastErr.message); continue; }
         const q = new URL(url).searchParams, exp = Number(q.get("expire"));
-        if (probe) {
+        const unchecked = quick && client === "VISIONOS";
+        if (probe && !unchecked) {
           const st = await serves(url, Number(pick.content_length) || 0);
           if (st !== 200 && st !== 206) {
             if (client === "VISIONOS") refused = true;
@@ -567,7 +816,7 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
             errs.push(lastErr.message); continue;
           }
         }
-        const out = { url, expires: exp ? exp * 1000 : now() + 3600e3, mime: "audio/mp4", itag: pick.itag, bitrate: pick.bitrate, approxMs: Number(pick.approx_duration_ms) || 0, size: Number(pick.content_length) || 0, client, signed: mode === "auth", degraded: client !== "VISIONOS" };
+        const out = { url, expires: exp ? exp * 1000 : now() + 3600e3, mime: "audio/mp4", itag: pick.itag, bitrate: pick.bitrate, approxMs: Number(pick.approx_duration_ms) || 0, size: Number(pick.content_length) || 0, client, signed: mode === "auth", degraded: client !== "VISIONOS", unchecked };
         streams.set(key, out);
         return out;
       } catch (e) { lastErr = e; errs.push(String(e.message || e).slice(0, 80)); }
@@ -602,5 +851,5 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
     return { remoteHost: c.remoteHost || "?", visitor: String(c.visitorData || "").slice(0, 10) };
   }
 
-  return { handle, resolveStream, probeClients, sessionInfo, startSignIn, signOut, isSignedIn: () => !!authStore.get(), _internals: { H, getYT, trackFromList, trackFromPanel } };
+  return { handle, resolveStream, forgetStreams, warm, probeClients, sessionInfo, startSignIn, signOut, isSignedIn: () => !!authStore.get(), _internals: { H, getYT, trackFromList, trackFromPanel } };
 }

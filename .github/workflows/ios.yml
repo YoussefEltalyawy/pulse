@@ -64,13 +64,66 @@ jobs:
           path: Pulse-unsigned.ipa
           retention-days: 14
 
-      # The unit tests run last, so the IPA above is available even if a test fails.
+  # Beside the build, not after it, so the IPA above is available even if a test fails.
+  test:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Engine tests
+        run: node --test ios/EngineTests/*.mjs
+
+      - name: Select Xcode 26
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$X/Contents/Developer"
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
       - name: Unit tests
         working-directory: ios
         run: |
           set -euo pipefail
           UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k in sorted(d, reverse=True) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')))")
           echo "Simulator: $UDID"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcodebuild test -project Pulse.xcodeproj -scheme Pulse \
-            -destination "platform=iOS Simulator,id=$UDID" \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tail -80
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/test.log" 2>&1 || { grep -E "error:|✘|failed|crashed" "$RUNNER_TEMP/test.log" | head -60; tail -40 "$RUNNER_TEMP/test.log"; exit 1; }
+          grep -E "✔|✘|PULSE|TEST" "$RUNNER_TEMP/test.log" | tail -100
+
+      # The real app against the real YouTube Music. It depends on YouTube answering a data centre, so it never fails the run.
+      - name: Live check with screenshots
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          xcrun simctl bootstatus "$UDID" -b
+          APP=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -name Pulse.app | head -1)
+          xcrun simctl install "$UDID" "$APP"
+          mkdir -p shots
+          shot() { # name, seconds to wait, launch arguments
+            local n=$1 w=$2; shift 2
+            xcrun simctl terminate "$UDID" com.youssef.pulse || true
+            xcrun simctl launch --console-pty "$UDID" com.youssef.pulse "$@" > "shots/$n.log" 2>&1 &
+            sleep "$w"
+            xcrun simctl io "$UDID" screenshot "shots/$n.png"
+            grep PULSE "shots/$n.log" || echo "$n: no output"
+          }
+          shot warmup 20 -pulse-search "drake"
+          shot search-song 14 -pulse-search "hotline bling"
+          shot search-typo 30 -pulse-search "kendrik not like us" -pulse-play
+          shot artist 14 -pulse-artist UCaA0_e02nT85T8h3xMclMvA
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: |
+            shots/
+            ${{ runner.temp }}/test.log
+          retention-days: 7

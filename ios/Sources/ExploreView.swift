@@ -7,15 +7,20 @@ struct CollCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            RemoteSquare(url: c.url, px: Int(size * 3))
+            RemoteSquare(url: sizedURL(ArtistImages.shared.photo(c), 400), px: Int(size * 3))
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: c.kind == "artist" ? size / 2 : 10, style: .continuous))
             .shadow(color: .black.opacity(0.16), radius: 8, y: 4)
-            Text(c.title).font(.ar(c.title, .subheadline, .medium)).lineLimit(1).frame(width: size, alignment: c.kind == "artist" ? .center : .leading)
+            HStack(spacing: 4) {
+                Text(c.title).font(.ar(c.title, .subheadline, .medium)).lineLimit(1)
+                if c.explicit == true { ExplicitBadge() }
+            }
+            .frame(width: size, alignment: c.kind == "artist" ? .center : .leading)
             if let s = c.subtitle, !s.isEmpty, c.kind != "artist" {
                 Text(s).font(.caption).foregroundStyle(Theme.muted).lineLimit(1).frame(width: size, alignment: .leading)
             }
         }
+        .onAppear { ArtistImages.shared.remember(c) }
     }
 }
 
@@ -50,29 +55,24 @@ struct ExploreView: View {
     @State private var error: String?
     @AppStorage("musicSource") private var musicSource = "youtube"        // "youtube" or "lastfm" (Settings)
     @AppStorage("lastfmKey") private var lastfmKey = ""
-    @AppStorage("recentSearches") private var recentStore = ""
+    @AppStorage("preferExplicit") private var preferExplicit = true
+    @AppStorage("ytVideos") private var ytVideos = true
     @State private var query = ""
     @State private var searching = false
-    @State private var suggestions: [String] = []
-    @State private var searched = ""
-    @State private var songs: [Track] = []
-    @State private var artists: [Coll] = []
-    @State private var searchBusy = false
-    @State private var submitted = false
+    @State private var model: SearchModel?
     @State private var path = NavigationPath()
     @State private var top: [Track] = []
     @State private var topLocal = false
     @State private var release = 0
     private var lfm: Bool { musicSource == "lastfm" }
     private var hasKey: Bool { !lastfmKey.trimmingCharacters(in: .whitespaces).isEmpty }
-    private var recent: [String] { recentStore.split(separator: "|").map(String.init) }
-    private var showingResults: Bool { !searched.isEmpty }
+    private var typing: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if !query.trimmingCharacters(in: .whitespaces).isEmpty || showingResults { resultsList }
-                else if searching { recentList }
+                if let m = model, typing { resultsList(m) }
+                else if let m = model, searching { recentList(m) }
                 else { browse }
             }
             .animation(.easeOut(duration: 0.18), value: searching)
@@ -80,12 +80,15 @@ struct ExploreView: View {
             .navigationTitle("Search")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { SettingsButton() } }
             .searchable(text: $query, isPresented: $searching, prompt: "Songs, artists, albums")
-            .onSubmit(of: .search) { submit(query) }
-            .task(id: query) { await loadSuggestions() }
-            .onChange(of: query) { _, q in                                 // clearing the search box goes back to browsing
-                if q.trimmingCharacters(in: .whitespaces).isEmpty { searched = ""; songs = []; artists = []; suggestions = [] }
-                if q != searched { submitted = false }
-            }
+            .autocorrectionDisabled()
+            .onSubmit(of: .search) { model?.submit(query) }
+            .onChange(of: query) { _, q in model?.type(q) }
+            .onChange(of: preferExplicit) { _, _ in model?.forgetResults() }
+            .onChange(of: ytVideos) { _, _ in model?.forgetResults() }
+            .onAppear { if model == nil { model = makeModel() } }
+            #if DEBUG
+            .task { await debugScript() }
+            #endif
             .task(id: router.focusSearch) {                                // Home's search button
                 if router.focusSearch { searching = true; router.focusSearch = false }
             }
@@ -103,98 +106,162 @@ struct ExploreView: View {
 
     // MARK: - search
 
-    private var resultsList: some View {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return List {
-            if !submitted {
-                ForEach(suggestions.prefix(searched.isEmpty ? 8 : 3), id: \.self) { s in suggestionRow(s, icon: "magnifyingglass") }
-            }
-            if searchBusy {
-                RowsPlaceholder(count: 6).homeRow()
-            } else if songs.isEmpty && artists.isEmpty && !searched.isEmpty && searched == q {
-                Text("No results for “\(searched)”. Try another spelling or fewer words.").font(.subheadline).foregroundStyle(Theme.muted)
-                    .padding(.horizontal, 20).homeRow()
-            }
-            if !artists.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: "Artists")
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 14) {
-                            ForEach(artists) { c in PushLink(value: c) { CollCard(c: c, size: 96) } }
-                        }
-                        .padding(.horizontal, 20)
-                    }
+    #if DEBUG
+    /// For the screenshots taken on the build machine: -pulse-search TEXT, -pulse-artist ID, -pulse-play (the first result, with timings).
+    private func debugScript() async {
+        let args = ProcessInfo.processInfo.arguments
+        func value(_ flag: String) -> String? { args.firstIndex(of: flag).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil } }
+        if let id = value("-pulse-artist") { path.append(Coll(kind: "artist", id: id, title: "", subtitle: nil, thumbnail: nil)) }
+        guard let text = value("-pulse-search") else { return }
+        let began = Date()
+        query = text
+        model?.type(text)
+        while model?.results == nil, model?.failed != true, Date().timeIntervalSince(began) < 40 { try? await Task.sleep(nanoseconds: 50_000_000) }
+        print("PULSE search “\(text)”: \(String(format: "%.2f", Date().timeIntervalSince(began)))s, first: \(model?.results?.songs.first.map { $0.title + " – " + $0.artist } ?? "none")")
+        guard args.contains("-pulse-play"), let songs = model?.results?.songs, let first = songs.first else { return }
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        let tapped = Date()
+        player.play(first, in: songs)
+        while player.elapsed < 0.05, Date().timeIntervalSince(tapped) < 30 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        print("PULSE play: \(String(format: "%.2f", Date().timeIntervalSince(tapped)))s, \(player.elapsed > 0 ? "playing" : "silent"), \(player.status)")
+    }
+    #endif
+
+    private func makeModel() -> SearchModel {
+        let eng = engine, pl = player
+        return SearchModel(
+            find: { try await eng.find($0) },
+            suggest: { try await eng.get("/api/suggest?q=\(EngineHost.encValue($0))") },
+            onResults: { r in
+                ArtistImages.shared.remember(r.artists)
+                ImageCache.shared.prefetch(r.songs.prefix(12).compactMap { $0.thumbnail.map { resized($0, 150) } }, maxPixels: 150)
+                let asked = r.songs.first?.id
+                Task {                                             // once the results stay put, get the likeliest songs ready to play
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    if let now = self.model?.results?.songs.first?.id, now == asked { pl.prepare(r.songs) }
                 }
-                .homeRow(top: 6, bottom: 10)
+            })
+    }
+
+    private func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    private func resultsList(_ m: SearchModel) -> some View {
+        let mine = SearchModel.inLibrary(query, player.downloads.tracks + player.lib.likes + player.lib.playlists.flatMap(\.tracks) + player.lib.history)
+        let r = m.results
+        return List {
+            ForEach(m.suggestions.prefix(r == nil ? 6 : 3), id: \.self) { s in suggestionRow(s, icon: "magnifyingglass", m) }
+
+            if let r {
+                if let top = r.top {
+                    SectionHeader(title: "Top result").homeRow(top: 8, bottom: 4)
+                    topCard(top, m)
+                }
+                if !r.songs.isEmpty {
+                    SectionHeader(title: "Songs") { PillButton(title: "Play all", icon: "play.fill") { m.remember(query); player.play(r.songs[0], in: r.songs) } }
+                        .homeRow(top: 8, bottom: 2)
+                    SongList(tracks: Array(r.songs.prefix(6)), queue: r.songs, onPlay: { m.remember(query) })
+                }
+                let artists = r.artists.filter { $0.id != r.top?.id }, albums = r.albums.filter { $0.id != r.top?.id }
+                shelf("Artists", Array(artists.prefix(8)), size: 96, m)
+                shelf("Albums", albums, size: 130, m)
+                if r.songs.count > 6 {
+                    SectionHeader(title: "More songs").homeRow(top: 8, bottom: 2)
+                    SongList(tracks: Array(r.songs.dropFirst(6)), queue: r.songs, onPlay: { m.remember(query) })
+                }
+                shelf("Playlists", r.playlists, size: 130, m)
+                if r.isEmpty && !m.busy { note("No results for “\(m.resultsFor)”. Try another spelling or fewer words.") }
+            } else {
+                if !mine.isEmpty {
+                    SectionHeader(title: "In your library").homeRow(top: 8, bottom: 2)
+                    SongList(tracks: mine, onPlay: { m.remember(query) })
+                }
+                if m.busy { RowsPlaceholder(count: mine.isEmpty ? 7 : 4).homeRow(top: 10) }
             }
-            if !songs.isEmpty {
-                SectionHeader(title: "Songs") { PillButton(title: "Play all", icon: "play.fill") { player.play(songs[0], in: songs) } }
-                    .homeRow(top: 6, bottom: 2)
-                SongList(tracks: songs)
+            if m.failed {
+                VStack(spacing: 10) {
+                    Text("Couldn't reach YouTube Music.").font(.subheadline).foregroundStyle(Theme.muted)
+                    PillButton(title: "Try again", icon: "arrow.clockwise") { m.retry() }
+                }
+                .frame(maxWidth: .infinity)
+                .homeRow(top: 16)
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.immediately)
+        .overlay(alignment: .top) {                              // newer results are on their way; the last ones stay readable
+            if m.busy, r != nil { ProgressView().controlSize(.small).padding(8).glassCapsule().padding(.top, 4) }
+        }
         .miniPlayerClearance()
     }
 
-    private func submit(_ q: String) {
-        let text = q.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return }
-        recentStore = ([text] + recent.filter { $0 != text }).prefix(8).joined(separator: "|")
-        searched = text
-        submitted = true
-        searchBusy = true
-        songs = []
-        artists = []
-        runSearch(text)
+    private func note(_ text: String) -> some View {
+        Text(text).font(.subheadline).foregroundStyle(Theme.muted).padding(.horizontal, 20).homeRow(top: 12)
     }
 
-    /// Songs and artists are fetched at the same time, and songs show as soon as they arrive.
-    private func runSearch(_ text: String) {
-        Task {
-            async let people = try? engine.get("/api/artists/search?q=\(EngineHost.enc(text))", as: [Coll].self)
-            let found = try? await engine.search(text)
-            guard searched == text else { return }
-            songs = found ?? []
-            searchBusy = false
-            ImageCache.shared.prefetch(songs.prefix(16).compactMap { $0.thumbnail.map { resized($0, 150) } }, maxPixels: 150)
-            let a = await people
-            guard searched == text else { return }
-            withAnimation(.easeOut(duration: 0.2)) { artists = Array((a ?? []).prefix(8)) }
+    @ViewBuilder private func shelf(_ title: String, _ items: [Coll], size: CGFloat, _ m: SearchModel) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionHeader(title: title)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(items) { c in
+                            Button { open(c, m) } label: { CollCard(c: c, size: size) }.buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+            }
+            .homeRow(top: 8, bottom: 10)
         }
     }
 
-    private func loadSuggestions() async {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        if q.isEmpty { suggestions = []; return }
-        try? await Task.sleep(nanoseconds: 200_000_000)             // wait for a pause in typing
-        if Task.isCancelled { return }
-        if let s: [String] = try? await engine.get("/api/suggest?q=\(EngineHost.enc(q))"), !Task.isCancelled { suggestions = Array(s.prefix(8)) }
-        try? await Task.sleep(nanoseconds: 450_000_000)             // still paused: show results while typing
-        if Task.isCancelled || q.count < 2 || q == searched { return }
-        searched = q
-        if songs.isEmpty { searchBusy = true }
-        runSearch(q)
+    private func open(_ c: Coll, _ m: SearchModel) {
+        tap()
+        m.remember(query)
+        path.append(c)
+    }
+
+    /// The artist, album or playlist that fits best, as one wide card.
+    private func topCard(_ c: Coll, _ m: SearchModel) -> some View {
+        Button { open(c, m) } label: {
+            HStack(spacing: 14) {
+                RemoteSquare(url: sizedURL(ArtistImages.shared.photo(c), 400), px: 260).frame(width: 76, height: 76)
+                    .clipShape(RoundedRectangle(cornerRadius: c.kind == "artist" ? 38 : 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(c.title).font(.ar(c.title, .title3, .bold)).lineLimit(2)
+                    Text([c.kind.capitalized, c.kind == "artist" ? "" : c.subtitle ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted)
+            }
+            .padding(12)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .homeRow(top: 0, bottom: 8)
     }
 
     /// Recent searches, shown when the search field is focused and empty.
-    private var recentList: some View {
+    private func recentList(_ m: SearchModel) -> some View {
         List {
-            if recent.isEmpty {
-                Text("Search for songs, artists and albums.").font(.subheadline).foregroundStyle(Theme.muted)
-                    .padding(.horizontal, 20).homeRow(top: 16)
+            if m.recents.isEmpty {
+                note("Search for songs, artists and albums.")
             } else {
                 HStack {
                     Text("Recent searches").font(.title3.bold())
                     Spacer()
-                    Button("Clear") { tap(); recentStore = "" }
+                    Button("Clear") { tap(); m.forgetAll() }
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).buttonStyle(.plain)
                 }
                 .padding(.horizontal, 20)
                 .homeRow(top: 10, bottom: 4)
-                ForEach(recent, id: \.self) { s in suggestionRow(s, icon: "clock") }
+                ForEach(m.recents, id: \.self) { s in suggestionRow(s, icon: "clock", m, recent: true) }
             }
         }
         .listStyle(.plain)
@@ -203,19 +270,27 @@ struct ExploreView: View {
         .miniPlayerClearance()
     }
 
-    private func suggestionRow(_ s: String, icon: String) -> some View {
-        Button { tap(); query = s; submit(s) } label: {
-            HStack(spacing: 14) {
-                Image(systemName: icon).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.muted).frame(width: 22)
-                Text(s).font(.ar(s, .body)).foregroundStyle(Color.primary).lineLimit(1)
-                Spacer(minLength: 8)
-                Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted)
+    /// Tapping the row searches for it. The button on the right puts a suggestion in the field to add to, or removes a recent search.
+    private func suggestionRow(_ s: String, icon: String, _ m: SearchModel, recent: Bool = false) -> some View {
+        HStack(spacing: 0) {
+            Button { tap(); query = s; m.submit(s); hideKeyboard() } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: icon).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.muted).frame(width: 22)
+                    Text(s).font(.ar(s, .body)).foregroundStyle(Color.primary).lineLimit(1)
+                    Spacer(minLength: 8)
+                }
+                .padding(.leading, 20)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 11)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            Button { tap(); if recent { m.forget(s) } else { query = s + " " } } label: {
+                Image(systemName: recent ? "xmark" : "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted)
+                    .frame(width: 52, height: 42).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(recent ? "Remove \(s)" : "Edit \(s)")
         }
-        .buttonStyle(.plain)
         .homeRow(top: 0, bottom: 0)
     }
 
@@ -329,7 +404,7 @@ struct ExploreView: View {
             data = try await engine.get("/api/explore")
             error = nil
         } catch { self.error = "Explore failed: " + String(error.localizedDescription.prefix(160)) }
-        if let c: ChartsData = try? await engine.get("/api/charts?country=ZZ") { charts = c }
+        if let c: ChartsData = try? await engine.get("/api/charts?country=ZZ") { ArtistImages.shared.remember(c.artists); charts = c }
     }
 
     private func loadTop() async {
@@ -422,13 +497,44 @@ struct MoodScreen: View {
     }
 }
 
+/// All of an artist's albums, or all singles and EPs.
+struct ReleasesPage: Hashable {
+    let title: String
+    let artist: String
+    let items: [Coll]
+}
+
+struct ReleasesScreen: View {
+    let page: ReleasesPage
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 18) {
+                ForEach(page.items) { c in PushLink(value: c) { CollCard(c: c, size: 150) } }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 140)
+        }
+        .pulseBackground()
+        .navigationTitle("\(page.artist): \(page.title)")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 /// An album, playlist or artist page.
 struct CollectionScreen: View {
     @Environment(EngineHost.self) private var engine
     @Environment(PlayerModel.self) private var player
     let coll: Coll
     @State private var page: PageData?
+    @State private var disco: Discography?
     @State private var error: String?
+
+    /// An artist keeps the photo you tapped on; albums and playlists take the page's own cover.
+    private var picture: String? {
+        coll.kind == "artist" ? ArtistImages.shared.photo(coll) ?? page?.thumbnail : page?.thumbnail ?? coll.thumbnail
+    }
+    private var albums: [Coll] { ExplicitPreference.albums(disco?.albums ?? page?.albums ?? []) }
+    private var singles: [Coll] { ExplicitPreference.albums(disco?.singles ?? page?.singles ?? []) }
 
     private var tracks: [Track] { (page?.tracks ?? []).compactMap { Track($0) } }
 
@@ -436,7 +542,7 @@ struct CollectionScreen: View {
         let list = tracks
         List {
             VStack(spacing: 12) {
-                RemoteSquare(url: sizedURL(page?.thumbnail ?? coll.thumbnail, 800), px: 800)
+                RemoteSquare(url: sizedURL(picture, 800), px: 800)
                 .frame(width: 250, height: 250)
                 .clipShape(RoundedRectangle(cornerRadius: coll.kind == "artist" ? 125 : 14, style: .continuous))
                 .shadow(color: Color.black.opacity(0.35), radius: 24, y: 14)
@@ -490,24 +596,13 @@ struct CollectionScreen: View {
 
             if !list.isEmpty { SongList(tracks: list) }
 
-            if let albums = page?.albums, !albums.isEmpty {
-                Section {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 14) {
-                            ForEach(albums) { a in PushLink(value: a) { CollCard(c: a, size: 130) } }
-                        }
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                } header: {
-                    Text("Albums").font(.title3.bold()).foregroundStyle(Color.primary).textCase(nil)
-                }
-            }
+            releases("Albums", albums)
+            releases("Singles & EPs", singles)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(alignment: .top) {
-            RemoteSquare(url: sizedURL(page?.thumbnail ?? coll.thumbnail, 300), px: 300)
+            RemoteSquare(url: sizedURL(picture, 300), px: 300)
                 .frame(height: 460)
                 .blur(radius: 70)
                 .opacity(0.55)
@@ -518,7 +613,30 @@ struct CollectionScreen: View {
         .pulseBackground()
         .navigationBarTitleDisplayMode(.inline)
         .miniPlayerClearance()
+        .navigationDestination(for: ReleasesPage.self) { ReleasesScreen(page: $0) }
         .task { await load() }
+    }
+
+    /// A shelf of an artist's releases, with all of them one tap away.
+    @ViewBuilder private func releases(_ title: String, _ items: [Coll]) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionHeader(title: title) {
+                    if items.count > 3 {
+                        PushLink(value: ReleasesPage(title: title, artist: coll.title, items: items)) {
+                            Text("See all \(items.count)").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.muted).fixedSize()
+                        }
+                    }
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(items) { a in PushLink(value: a) { CollCard(c: a, size: 130) } }
+                    }
+                    .padding(.horizontal, 20)
+                }
+            }
+            .homeRow(top: 12, bottom: 8)
+        }
     }
 
     private func load() async {
@@ -526,7 +644,12 @@ struct CollectionScreen: View {
         do {
             page = try await engine.get(coll.kind == "liked" ? "/api/liked" : "/api/\(kind)/\(EngineHost.enc(coll.id))")
             error = nil
-            RecentPages.add(Coll(kind: coll.kind, id: coll.id, title: coll.title, subtitle: coll.subtitle, thumbnail: coll.thumbnail ?? page?.thumbnail))
+            let seen = Coll(kind: coll.kind, id: coll.id, title: coll.title, subtitle: coll.subtitle, thumbnail: coll.thumbnail ?? page?.thumbnail)
+            ArtistImages.shared.remember(seen)
+            RecentPages.add(seen)
+            player.prepare(Array(tracks.prefix(1)))
+            // the page itself only has the first ten albums and singles; the complete lists follow
+            if kind == "artist", disco == nil { disco = try? await engine.get("/api/discography/\(EngineHost.enc(coll.id))") }
         } catch { self.error = "Couldn't open this: " + String(error.localizedDescription.prefix(140)) }
     }
 }
