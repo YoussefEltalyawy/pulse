@@ -321,6 +321,8 @@ class Player {
   private failed(reason?: unknown) {
     const t = this.state.current;
     if (!t) return;
+    const a = this.audio!;
+    console.warn("[player]", t.id, "try", this.attempts + 1, "|", String((reason as Error)?.message ?? reason ?? ""), "|", a.error ? `${a.error.code} ${a.error.message}` : "no media error", "| ready", a.readyState, "net", a.networkState, "|", a.src);
     this.addresses.delete(`${t.id}:${this.host?.quality() ?? "high"}`);
     if (!this.state.playing) {
       this.set({ loading: false });

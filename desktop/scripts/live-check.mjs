@@ -29,6 +29,13 @@ if (!page) {
   process.exit(1);
 }
 page.on("pageerror", (e) => console.log("PULSE page error:", String(e).slice(0, 200)));
+let refused = null;
+page.on("console", (m) => {
+  const s = m.text();
+  if (!s.startsWith("[player]")) return;
+  refused = s.split("| ").at(-1).trim() || refused;
+  console.log("PULSE   ", s.replace(/https?%3A\S+|http\S+/g, "<address>").slice(0, 400));
+});
 const say = (...a) => console.log("PULSE", ...a);
 const since = (t) => `${((Date.now() - t) / 1000).toFixed(2)}s`;
 const cdp = await page.context().newCDPSession(page);
@@ -54,6 +61,16 @@ await step("artist page", async () => { await page.click(".search-top .top-resul
 await sleep(4000);
 await step("play to first second of sound", async () => { await page.dblclick(".popular .tt-row:nth-child(2)"); await heard(); });
 await shot("3-artist");
+// tells a machine that can't play anything, and an address YouTube refuses, from a fault in the app
+say("this machine plays sound:", await page.evaluate(() => new Promise((done) => {
+  const n = 8000 * 3, b = new DataView(new ArrayBuffer(44 + n)), w = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); b.setUint32(4, 36 + n, true); w(8, "WAVEfmt "); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 8000, true); b.setUint16(32, 1, true); b.setUint16(34, 8, true); w(36, "data"); b.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) b.setUint8(44 + i, 128);
+  const a = new Audio(URL.createObjectURL(new Blob([b.buffer], { type: "audio/wav" })));
+  a.play().catch((e) => done(`no: ${e.name} ${e.message}`));
+  setTimeout(() => done(a.currentTime > 0.5 ? "yes" : `no: stuck at ${a.currentTime}, error ${a.error?.message}`), 2000);
+})));
+if (refused) say("the last address answers:", await page.evaluate(async (u) => { try { const r = await fetch(u, { headers: { Range: "bytes=0-" } }); const b = await r.arrayBuffer(); return `${r.status} ${r.headers.get("content-type")} ${b.byteLength} bytes ${b.byteLength < 300 ? new TextDecoder().decode(b) : ""} client ${decodeURIComponent(u).match(/[?&]c=(\w+)/)?.[1]}`; } catch (e) { return String(e); } }, refused));
 await step("next song to first second of sound", async () => { const t = () => page.textContent(".player-title"); const was = await t(); await page.click('[aria-label="Next"]'); await page.waitForFunction((w) => document.querySelector(".player-title")?.textContent !== w, was, { timeout: 10000 }); await sleep(300); await heard(); });
 await step("lyrics", async () => { await page.click('[aria-label="Lyrics"]'); await page.waitForSelector(".lyric-line.active", { timeout: 15000 }); });
 await sleep(2500);
