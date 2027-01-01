@@ -38,11 +38,16 @@ final class ImageCache: @unchecked Sendable {
         if let running = lock.withLock({ inFlight[requestKey] }) { return await running.value }
         let session = self.session
         let job = Task.detached(priority: .userInitiated) { () -> UIImage? in
-            let data: Data?
-            if url.isFileURL { data = try? Data(contentsOf: url) }
-            else { data = (try? await session.data(from: url))?.0 }
-            guard let data else { return nil }
-            return Self.decode(data, maxPixels: maxPixels)
+            if url.isFileURL { return (try? Data(contentsOf: url)).flatMap { Self.decode($0, maxPixels: maxPixels) } }
+            for wait in [0, 1, 3] as [UInt64] {                        // a dropped connection or a busy server: try again
+                if wait > 0 { try? await Task.sleep(nanoseconds: wait * 1_000_000_000) }
+                guard let (data, resp) = try? await session.data(from: url) else { continue }
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+                if code == 404 || code == 410 { return nil }
+                if code < 400, let img = Self.decode(data, maxPixels: maxPixels) { return img }
+                session.configuration.urlCache?.removeCachedResponse(for: URLRequest(url: url))
+            }
+            return nil
         }
         lock.withLock { inFlight[requestKey] = job }
         let img = await job.value

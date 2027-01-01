@@ -6,6 +6,8 @@ import MediaPlayer
 struct NowPlayingView: View {
     @Environment(PlayerModel.self) private var player
     @AppStorage("accent") private var accentHex = "#00c7d9"
+    @Environment(TabRouter.self) private var router
+    @Environment(\.dismiss) private var dismiss
     @State private var page = 0                       // 0 cover, 1 lyrics, 2 queue
 
     private var accent: Color {
@@ -64,9 +66,31 @@ struct NowPlayingView: View {
     private func titleText(_ t: Track, compact: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(t.title).font(compact ? .ar(t.title, .headline, .semibold) : .ar(t.title, .title3, .bold)).lineLimit(1)
-            Text(t.artist).font(.ar(t.artist, compact ? .subheadline : .title3)).foregroundStyle(Color.white.opacity(0.65)).lineLimit(1)
+            artistLink(t, font: .ar(t.artist, compact ? .subheadline : .title3))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The artist's name opens their page; with several artists a menu asks which one.
+    @ViewBuilder private func artistLink(_ t: Track, font: Font) -> some View {
+        let pages = t.isLocalFile || !player.hasTrack ? [] : t.artistPages
+        let name = Text(t.artist).font(font).foregroundStyle(Color.white.opacity(0.65)).lineLimit(1)
+        if pages.isEmpty {
+            name
+        } else if pages.count == 1 {
+            Button { open(pages[0]) } label: { name.padding(.vertical, 4).contentShape(Rectangle()) }
+                .buttonStyle(.plain).accessibilityHint("Opens the artist").accessibilityIdentifier("now-artist")
+        } else {
+            Menu {
+                ForEach(pages, id: \.id) { p in Button { open(p) } label: { Label(p.title, systemImage: "person.fill") } }
+            } label: { name.padding(.vertical, 4).contentShape(Rectangle()) }
+                .buttonStyle(.plain).accessibilityHint("Opens an artist").accessibilityIdentifier("now-artist")
+        }
+    }
+    private func open(_ artist: Coll) {
+        tap()
+        router.opening = artist
+        dismiss()
     }
 
     private func titleRow(_ t: Track) -> some View {

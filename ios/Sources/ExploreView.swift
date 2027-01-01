@@ -102,6 +102,7 @@ struct ExploreView: View {
             .task(id: topLocal) { await loadTop() }
         }
         .environment(\.navPath, $path)
+        .opensPages(on: TabRouter.search, path: $path)
     }
 
     // MARK: - search
@@ -112,6 +113,24 @@ struct ExploreView: View {
         let args = ProcessInfo.processInfo.arguments
         func value(_ flag: String) -> String? { args.firstIndex(of: flag).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil } }
         if let id = value("-pulse-artist") { path.append(Coll(kind: "artist", id: id, title: "", subtitle: nil, thumbnail: nil)) }
+        let eng = engine
+        if args.contains("-pulse-load") {                          // everything Home and Stats ask for, at the same moment as a search
+            let started = Date()
+            Task {
+                await withTaskGroup(of: Int.self) { g in
+                    for id in ["9qnqYL0eNNI", "tvTRZJ-4EyI", "JGwWNGJdvx8", "fJ9rUzIMcZQ", "kJQP7kiw5Fk"] { g.addTask { (try? await eng.radio(id))?.count ?? 0 } }
+                    var sizes: [Int] = []
+                    for await n in g { sizes.append(n) }
+                    print("PULSE radios: \(sizes) in \(String(format: "%.2f", Date().timeIntervalSince(started)))s")
+                }
+            }
+            Task {
+                let names = ["Drake", "Wegz", "Marwan Pablo", "TUL8TE", "Kendrick Lamar", "Tommy Gun", "Skepta", "Husayn", "fakemink", "SZA", "Cairokee", "Amr Diab", "Nettspend", "Playboi Carti", "Travis Scott", "Future", "The Weeknd", "Frank Ocean", "Lege-Cy", "Central Cee"]
+                await ArtistImages.shared.warmUp(names) { await eng.artists($0) }
+                print("PULSE photos: \(names.filter { ArtistImages.shared.known(name: $0) != nil }.count) of \(names.count) in \(String(format: "%.2f", Date().timeIntervalSince(started)))s")
+            }
+        }
+        if let name = value("-pulse-open") { router.opening = .artist(named: name) }
         guard let text = value("-pulse-search") else { return }
         let began = Date()
         query = text
@@ -124,6 +143,7 @@ struct ExploreView: View {
         player.play(first, in: songs)
         while player.elapsed < 0.05, Date().timeIntervalSince(tapped) < 30 { try? await Task.sleep(nanoseconds: 20_000_000) }
         print("PULSE play: \(String(format: "%.2f", Date().timeIntervalSince(tapped)))s, \(player.elapsed > 0 ? "playing" : "silent"), \(player.status)")
+        if let artist = player.current.artistPages.first { router.opening = artist }      // what tapping the name in Now Playing does
     }
     #endif
 
@@ -524,10 +544,14 @@ struct ReleasesScreen: View {
 struct CollectionScreen: View {
     @Environment(EngineHost.self) private var engine
     @Environment(PlayerModel.self) private var player
-    let coll: Coll
+    private let asked: Coll
+    @State private var found: Coll?                 // the artist, when the page was opened by name
+    private var coll: Coll { found ?? asked }
     @State private var page: PageData?
     @State private var disco: Discography?
     @State private var error: String?
+
+    init(coll: Coll) { asked = coll }
 
     /// An artist keeps the photo you tapped on; albums and playlists take the page's own cover.
     private var picture: String? {
@@ -564,7 +588,7 @@ struct CollectionScreen: View {
                     .padding(.top, 4)
                 }
                 HStack(spacing: 14) {
-                    if coll.kind != "liked" {
+                    if coll.kind != "liked" && !coll.needsLookup {
                         let saved = player.lib.isSaved(coll)
                         GlassIconButton(symbol: saved ? "checkmark" : "plus", size: 42,
                                         label: saved ? "Remove from library" : (coll.kind == "artist" ? "Follow" : "Save to library")) {
@@ -587,7 +611,10 @@ struct CollectionScreen: View {
                         .glassCircle()
                     }
                 }
-                if let e = error { Text(e).font(.caption).foregroundStyle(Color.red) }
+                if let e = error {
+                    Text(e).font(.footnote).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                    PillButton(title: "Try again", icon: "arrow.clockwise") { Task { await load() } }
+                }
                 if page == nil && error == nil { ProgressView() }
             }
             .frame(maxWidth: .infinity)
@@ -640,10 +667,23 @@ struct CollectionScreen: View {
     }
 
     private func load() async {
+        guard page == nil || (coll.kind == "artist" && disco == nil) else { return }       // back from a page further on
         let kind = ["album", "playlist", "artist"].contains(coll.kind) ? coll.kind : "playlist"
+        error = nil
+        if coll.needsLookup {
+            let eng = engine
+            guard let c = await ArtistImages.shared.artist(name: coll.title, search: { await eng.artists($0) }) else {
+                if !Task.isCancelled { error = ArtistImages.shared.hasNone(name: coll.title) ? "Couldn't find \(coll.title) on YouTube Music." : "Couldn't reach YouTube Music." }
+                return
+            }
+            found = c
+        }
         do {
-            page = try await engine.get(coll.kind == "liked" ? "/api/liked" : "/api/\(kind)/\(EngineHost.enc(coll.id))")
+            if page == nil { page = try await engine.get(coll.kind == "liked" ? "/api/liked" : "/api/\(kind)/\(EngineHost.enc(coll.id))") }
             error = nil
+            #if DEBUG
+            print("PULSE page: \(page?.title ?? "?"), \(tracks.count) songs, photo: \(picture != nil)")
+            #endif
             let seen = Coll(kind: coll.kind, id: coll.id, title: coll.title, subtitle: coll.subtitle, thumbnail: coll.thumbnail ?? page?.thumbnail)
             ArtistImages.shared.remember(seen)
             RecentPages.add(seen)

@@ -291,6 +291,7 @@ struct HomeView: View {
             .miniPlayerClearance()
         }
         .environment(\.navPath, $path)
+        .opensPages(on: 0, path: $path)
     }
 
     // MARK: - sections

@@ -227,9 +227,12 @@ struct QuickPicksGrid: View {
     @Environment(PlayerModel.self) private var player
     let tracks: [Track]
     var rows = 4
+    @State private var width: CGFloat = 0
 
     var body: some View {
         let columns = stride(from: 0, to: tracks.count, by: rows).map { Array(tracks[$0..<min($0 + rows, tracks.count)]) }
+        // the next column peeks in; a single column takes the whole width
+        let column = max(240, columns.count > 1 ? width - 56 : width - 40)
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 16) {
                 ForEach(columns.indices, id: \.self) { c in
@@ -237,13 +240,14 @@ struct QuickPicksGrid: View {
                         ForEach(columns[c]) { t in row(t) }
                         Spacer(minLength: 0)
                     }
-                    .containerRelativeFrame(.horizontal) { w, _ in w - 56 }
+                    .frame(width: column, alignment: .leading)
                 }
             }
             .scrollTargetLayout()
         }
         .scrollTargetBehavior(.viewAligned)
         .contentMargins(.horizontal, 20, for: .scrollContent)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     private func row(_ t: Track) -> some View {
@@ -305,5 +309,23 @@ func nameColor(_ s: String, brightness: Double = 0.75) -> Color {
 final class TabRouter {
     var tab = 0
     var focusSearch = false
+    var opening: Coll?                 // a page to open on the tab that is showing (from Now Playing)
     static let search = 2
+}
+
+extension View {
+    /// Opens what TabRouter asks for on this tab, when it is the one showing.
+    func opensPages(on tab: Int, path: Binding<NavigationPath>) -> some View { modifier(PageOpener(tab: tab, path: path)) }
+}
+private struct PageOpener: ViewModifier {
+    @Environment(TabRouter.self) private var router
+    let tab: Int
+    @Binding var path: NavigationPath
+    func body(content: Content) -> some View {
+        content.onChange(of: router.opening) { _, page in
+            guard let page, router.tab == tab else { return }
+            path.append(page)
+            router.opening = nil
+        }
+    }
 }

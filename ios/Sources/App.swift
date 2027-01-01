@@ -58,8 +58,14 @@ struct RootView: View {
         tabs
         .environment(router)
         #if DEBUG
-        .onAppear { if ProcessInfo.processInfo.arguments.contains(where: { ["-pulse-search", "-pulse-artist"].contains($0) }) { router.tab = TabRouter.search } }
+        .onAppear { if ProcessInfo.processInfo.arguments.contains(where: { ["-pulse-search", "-pulse-artist", "-pulse-open"].contains($0) }) { router.tab = TabRouter.search } }
         #endif
+        .task {                                        // once things are calm, the faces for the Stats tab
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            if Task.isCancelled { return }
+            let eng = engine
+            await ArtistImages.shared.warmUp(player.lib.topArtistNames(limit: 20)) { await eng.artists($0) }
+        }
         .animation(.easeOut(duration: 0.25), value: player.hasTrack)
         .overlay(alignment: .top) { Toast() }
         .alert("New playlist", isPresented: $player.naming) {
@@ -81,6 +87,7 @@ struct RootView: View {
             NowPlayingView()
                 .environment(player)
                 .environment(player.time)
+                .environment(router)
                 .presentationDragIndicator(.hidden)
                 .presentationCornerRadius(38)
         }

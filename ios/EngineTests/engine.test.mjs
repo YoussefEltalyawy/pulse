@@ -91,3 +91,20 @@ test("a quick stream lookup skips the checks, and a second tap joins the first",
   await e.resolveStream("id", "high", false, true);
   assert.equal(asked, 3);
 });
+
+test("search still answers when one of its requests is refused, and does not keep the half answer", async () => {
+  let refuse = true;
+  const e = engine((path, body) => { if (path === "/search" && !body.params && refuse) throw new Error("403"); return path === "/search" ? [song("a", "Tommy", "Nettspend", "1M")] : {}; });
+  assert.equal((await e.handle("/api/find?q=tommy")).songs[0].videoId, "a");
+  refuse = false;
+  let asked = 0;
+  const e2 = engine((path, body) => { asked++; if (path === "/search" && !body.params && asked < 4) throw new Error("403"); return path === "/search" ? [song("a", "Tommy", "Nettspend", "1M")] : {}; });
+  await e2.handle("/api/find?q=tommy"); const before = asked;
+  await e2.handle("/api/find?q=tommy"); assert.ok(asked > before);
+  const after = asked; await e2.handle("/api/find?q=tommy"); assert.equal(asked, after);
+});
+
+test("search fails only when nothing could be reached", async () => {
+  const e = engine(() => { throw new Error("offline"); });
+  await assert.rejects(e.handle("/api/find?q=tommy&videos=0"), /offline/);
+});

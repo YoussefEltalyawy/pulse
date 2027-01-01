@@ -17,18 +17,20 @@ final class SearchModel {
     @ObservationIgnored private let onResults: @MainActor (SearchResults) -> Void
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let pause: UInt64
+    @ObservationIgnored private let retries: [UInt64]     // a failed search is tried again by itself before anything is said
     @ObservationIgnored private var typed = ""
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var hints: Task<Void, Never>?
     @ObservationIgnored private var cache: [String: SearchResults] = [:]
     @ObservationIgnored private var order: [String] = []
 
-    init(defaults: UserDefaults = .standard, pauseMs: UInt64 = 220,
+    init(defaults: UserDefaults = .standard, pauseMs: UInt64 = 220, retryMs: [UInt64] = [700, 2500],
          find: @escaping @MainActor (String) async throws -> SearchResults,
          suggest: @escaping @MainActor (String) async throws -> [String],
          onResults: @escaping @MainActor (SearchResults) -> Void = { _ in }) {
         self.defaults = defaults
         self.pause = pauseMs * 1_000_000
+        self.retries = retryMs.map { $0 * 1_000_000 }
         self.find = find
         self.suggest = suggest
         self.onResults = onResults
@@ -73,16 +75,18 @@ final class SearchModel {
         work = Task {
             if wait > 0 { try? await Task.sleep(nanoseconds: wait) }
             if Task.isCancelled { return }
-            do {
-                let found = try await find(q)
+            for wait in [0] + retries {
+                if wait > 0 { try? await Task.sleep(nanoseconds: wait) }
+                if Task.isCancelled { return }
+                guard let found = try? await find(q) else { continue }
                 store(found, for: q)
                 if Task.isCancelled { return }         // typing went on; the answer is kept for later
                 show(found, for: q)
-            } catch {
-                if Task.isCancelled { return }
-                busy = false
-                failed = true
+                return
             }
+            if Task.isCancelled { return }
+            busy = false
+            failed = true
         }
     }
 

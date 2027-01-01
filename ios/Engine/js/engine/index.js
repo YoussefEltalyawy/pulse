@@ -11,6 +11,11 @@ const auth = {
   get: () => { try { return JSON.parse(localStorage.getItem(AUTH_KEY)) || null; } catch { return null; } },
   set: (c) => { try { if (c) localStorage.setItem(AUTH_KEY, JSON.stringify(c)); else localStorage.removeItem(AUTH_KEY); } catch {} },
 };
+/** Small things worth keeping between launches. */
+const store = {
+  get: (k) => { try { return localStorage.getItem("engine:" + k); } catch { return null; } },
+  set: (k, v) => localStorage.setItem("engine:" + k, v),
+};
 export const isSignedIn = () => !!auth.get();
 export const startSignIn = async () => (await getEngine()).startSignIn();
 export const signOut = async () => (await getEngine()).signOut();
@@ -22,7 +27,7 @@ export function getEngine() {
   enginePromise ??= (async () => {
     const lib = await import("../../vendor/youtubei.js");
     const probe = async (u, a = 0, b = 1) => { try { return (await fetchBytes(u, a, b, env, 6)).status; } catch { return 0; } };
-    return createEngine({ Innertube: lib.Innertube, fetch: makeFetch(env), probe, auth });
+    return createEngine({ Innertube: lib.Innertube, fetch: makeFetch(env), probe, auth, store });
   })().catch((e) => { enginePromise = null; throw e; });
   return enginePromise;
 }

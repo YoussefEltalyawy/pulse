@@ -12,6 +12,7 @@ struct RawTrack: Decodable {
     let videoId: String
     let title: String?
     let artists: [String]?
+    var artistIds: [String]? = nil
     let album: String?
     let video: Bool?
     let explicit: Bool?
@@ -101,7 +102,7 @@ extension Bridge {
     /// Search, browse and suggestions don't need the fresh IPv4 connection that stream addresses do, so they reuse one
     /// kept-alive, compressed connection: far faster than a new TLS handshake and an uncompressed reply per request.
     nonisolated static func pooled(_ url: URL) -> Bool {
-        guard url.host == "www.youtube.com" || url.host == "music.youtube.com" else { return false }      // the engine uses www
+        guard ["www.youtube.com", "music.youtube.com", "youtubei.googleapis.com"].contains(url.host ?? "") else { return false }
         let p = url.path
         return p.hasPrefix("/youtubei/v1/") && !p.contains("/player") && !p.contains("/reel")
     }
@@ -111,13 +112,14 @@ extension Bridge {
         c.httpCookieStorage = nil
         c.httpShouldSetCookies = false
         c.urlCache = nil
-        c.httpMaximumConnectionsPerHost = 6
-        c.timeoutIntervalForRequest = 20
+        c.httpMaximumConnectionsPerHost = 8
+        c.timeoutIntervalForRequest = 12
         return URLSession(configuration: c)
     }()
 }
 
-/// One request over the shared connection; falls back to the IPv4 client if it fails.
+/// One request over the shared connection; falls back to the IPv4 client if the connection fails. A refusal (403, 429) is
+/// handed to the engine as it is: it asks again as a new visitor at once, which works, while the same question again does not.
 func pooledRequest(url: URL, method: String, headers: [String: String], body: Data?) async throws -> V4Response {
     var req = URLRequest(url: url)
     req.httpMethod = method
@@ -125,7 +127,7 @@ func pooledRequest(url: URL, method: String, headers: [String: String], body: Da
     req.httpBody = body
     do {
         let (data, resp) = try await Bridge.session.data(for: req)
-        guard let http = resp as? HTTPURLResponse, http.statusCode != 403, http.statusCode != 429 else { throw URLError(.badServerResponse) }
+        guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         var head: [String: String] = [:]
         for (k, v) in http.allHeaderFields {
             let key = String(describing: k).lowercased()
@@ -134,7 +136,7 @@ func pooledRequest(url: URL, method: String, headers: [String: String], body: Da
         }
         return V4Response(status: http.statusCode, headers: head, body: data)
     } catch {
-        return try await v4Request(url: url, method: method, headers: headers, body: body)
+        return try await v4Request(url: url, method: method, headers: headers, body: body, timeout: 12)
     }
 }
 
@@ -304,6 +306,8 @@ final class EngineHost: NSObject, WKNavigationDelegate {
         let raw: [RawTrack] = try await get("/api/radio/\(id)?limit=25")
         return raw.compactMap { Track($0) }
     }
+    /// Artists by name (remembered by the engine for a while).
+    func artists(_ name: String) async -> [Coll]? { try? await get("/api/artists/search?q=\(Self.encValue(name))", as: [Coll].self) }
     func lyrics(for t: Track) async throws -> Lyrics {
         try await get("/api/lyrics/\(t.id)?title=\(Self.encValue(t.title))&artist=\(Self.encValue(t.artist))&dur=\(t.seconds)")
     }

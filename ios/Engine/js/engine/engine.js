@@ -6,6 +6,7 @@
 //   await engine.handle("/api/search?q=yellow&filter=songs");   // → same JSON the server returns
 //   await engine.resolveStream("9qnqYL0eNNI", "high");          // → { url, expires, mime, bitrate }
 import { COUNTRIES } from "./countries.js";
+import { guarded } from "./guard.js";
 
 const T = (x) => (typeof x === "string" ? x : x?.text ?? "");
 const last = (a) => (Array.isArray(a) && a.length ? a[a.length - 1]?.url ?? null : null);
@@ -22,7 +23,13 @@ function collect(node, key, out = []) {
   return out;
 }
 
-export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = null, now = () => Date.now() }) {
+/**
+ * store: { get(key): string | null, set(key, string) }, optional: remembers which song belongs to a music video between launches.
+ */
+export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = null, store = null, now = () => Date.now() }) {
+  // Each kind of work is its own visitor to YouTube, so a lot of it can never get the search you are waiting for refused.
+  const LANES = { main: {}, search: { hedge: 2000 }, photos: { parallel: 6 }, swap: { parallel: 3, hedge: 6000 } };
+  const lanes = Object.fromEntries(Object.entries(LANES).map(([k, o]) => [k, guarded(doFetch, o)]));
   // auth: { get(): credentials | null, set(credentials | null) }. Optional Google sign-in (the TV "device code" flow),
   // used for the account's own pages and as an extra way to get audio when YouTube asks anonymous clients to sign in.
   const authStore = auth || { get: () => null, set: () => {} };
@@ -31,11 +38,11 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
   /* ---------- sessions (one per country, created lazily) ---------- */
   const sessions = new Map(), signedSessions = new Map();
   const cleanLoc = (loc) => { const key = String(loc || "").toUpperCase(); return key && !COUNTRIES.includes(key) ? "" : key; };
-  const getYT = (loc) => {
-    const key = cleanLoc(loc);
+  const getYT = (loc, lane = "main") => {
+    const country = cleanLoc(loc), key = lane === "main" ? country : `${country}|${lane}`;
     if (!sessions.has(key)) {
       // The extra "config" request only matters to the WEB client, which is never used here; skipping it halves the cold start.
-      const p = Innertube.create({ fetch: doFetch, location: key || undefined, lang: "en", retrieve_player: false, retrieve_innertube_config: false })
+      const p = Innertube.create({ fetch: lanes[lane], location: country || undefined, lang: "en", retrieve_player: false, retrieve_innertube_config: false, generate_session_locally: lane !== "main" })
         .catch((e) => { sessions.delete(key); throw e; });
       sessions.set(key, p);
     }
@@ -60,12 +67,18 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
 
   /* ---------- small TTL cache ---------- */
   const cache = new Map();
+  const PARTIAL = Symbol("partial");                          // an answer with something missing is shown, but not kept
   async function cached(key, ttlMs, fn) {
     const hit = cache.get(key);
     if (hit && hit.exp > now()) return hit.val;
-    const val = await fn();
-    cache.set(key, { exp: now() + ttlMs, val });
-    return val;
+    if (hit?.job) return hit.job;                            // asked for twice at once: one answer for both
+    const job = (async () => fn())();
+    cache.set(key, { exp: 0, job });
+    try {
+      const val = await job;
+      if (val?.[PARTIAL]) cache.delete(key); else cache.set(key, { exp: now() + ttlMs, val });
+      return val;
+    } catch (e) { cache.delete(key); throw e; }
   }
 
   /* ---------- shaping (mirrors backend/main.py) ---------- */
@@ -133,8 +146,8 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
   /* ---------- handlers ---------- */
   const H = {};
 
-  H.search = async ({ q, filter = "songs", limit = 40, loc }) => {
-    const yt = await getYT(loc);
+  H.search = async ({ q, filter = "songs", limit = 40, loc, lane }) => {
+    const yt = await getYT(loc, lane);
     let res = await yt.music.search(q, { type: filter === "videos" ? "video" : "song" });
     let items = flatSearch(res);
     for (let i = 0; i < 2 && items.length < limit && res.has_continuation; i++) {
@@ -268,10 +281,10 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
   }
 
   H.find = async ({ q, videos = true, loc }) => cached(`find:${fold(q)}:${videos}:${loc}`, 10 * 60e3, async () => {
-    const yt = await getYT(loc);
+    const yt = await getYT(loc, "search");
     const rowsOf = (d) => collect(d, "musicResponsiveListItemRenderer").map(rawRow).filter(Boolean);
     const jobs = await Promise.allSettled([rawSearch(yt, q), rawSearch(yt, q, PARAMS.songs), videos ? rawSearch(yt, q, PARAMS.videos) : null]);
-    if (jobs[0].status === "rejected" && jobs[1].status === "rejected") throw jobs[1].reason;
+    if (jobs.every((j) => j.status === "rejected" || !j.value)) throw jobs[1].reason || jobs[0].reason;
     const [mixedData, songData, videoData] = jobs.map((j) => (j.status === "fulfilled" ? j.value : null));
     const top = mixedData ? topCard(mixedData) : null;
     const mixed = mixedData ? rowsOf(mixedData) : [];
@@ -299,11 +312,13 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
     const kind = (k) => dedupe([top, ...mixed].filter((r) => r?.coll?.kind === k).map((r) => r.coll), "id");
     const close = (c) => words(q).some((w) => best(w, words(c.title)));
     let artists = kind("artist");
-    if (!artists.length) artists = await H.artistsSearch({ q, loc }).catch(() => []);
+    if (!artists.length) artists = await H.artistsSearch({ q, loc, lane: "search" }).catch(() => []);
     // the artist behind the best song belongs here too, ahead of strangers who share a word of the name
     const weight = (c) => (c.id === top?.coll?.id ? 3 : songs[0]?.artistIds.includes(c.id) ? 2 : close(c) ? 1 : 0);
     artists = artists.map((c, i) => ({ c, i })).sort((a, b) => weight(b.c) - weight(a.c) || a.i - b.i).map((x) => x.c);
-    return { top: top?.coll ?? null, songs: songs.map((r) => r.track), artists: artists.slice(0, 10), albums: kind("album").slice(0, 12), playlists: kind("playlist").slice(0, 10) };
+    const out = { top: top?.coll ?? null, songs: songs.map((r) => r.track), artists: artists.slice(0, 10), albums: kind("album").slice(0, 12), playlists: kind("playlist").slice(0, 10) };
+    if (jobs.some((j) => j.status === "rejected")) Object.defineProperty(out, PARTIAL, { value: true });
+    return out;
   });
 
   /** A genre / mood / style by name: its songs and playlists, found with two searches (for the Mix tab). */
@@ -322,13 +337,27 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
    * The "song" version of a music video, as YouTube Music itself plays it: the album art and clean title instead of the
    * video's thumbnail. Found by searching songs and matching the title, an artist and the length. null when none matches.
    */
-  H.counterpart = async ({ id, title = "", artist = "", dur = "", loc }) => cached(`cp:${id}`, 24 * 3600e3, async () => {
+  const swaps = (() => { try { return new Map(JSON.parse(store?.get("swaps") || "[]")); } catch { return new Map(); } })();
+  let savingSwaps = null;
+  function keepSwap(id, song) {
+    swaps.delete(id);
+    swaps.set(id, song);
+    while (swaps.size > 800) swaps.delete(swaps.keys().next().value);
+    if (store) savingSwaps ??= setTimeout(() => { savingSwaps = null; try { store.set("swaps", JSON.stringify([...swaps])); } catch { /* no room: looked up again next time */ } }, 1500);
+  }
+  H.counterpart = async (o) => {
+    if (swaps.has(o.id)) return swaps.get(o.id);
+    const song = await findCounterpart(o);
+    keepSwap(o.id, song);
+    return song;
+  };
+  const findCounterpart = ({ id, title = "", artist = "", dur = "", loc, lane = "main" }) => cached(`cp:${id}`, 24 * 3600e3, async () => {
     const clean = (x) => String(x).replace(/[\(\[][^\)\]]*(official|video|audio|lyric|visuali[sz]er|music video|hd|4k)[^\)\]]*[\)\]]/gi, " ").replace(/\s*[|\-–]\s*(official.*|lyric.*|video.*)$/i, "").replace(/\s+/g, " ").trim();
     const norm = (x) => clean(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     const secs = (d) => { const m = /^(?:(\d+):)?(\d+):(\d{2})$/.exec(String(d || "")); return m ? Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) : Number(d) || 0; };
     const want = norm(title), wa = norm(String(artist).split(",")[0]), wd = secs(dur);
     if (!want) return null;
-    const found = await H.search({ q: `${clean(title)} ${String(artist).split(",")[0]}`.trim(), filter: "songs", limit: 6, loc });
+    const found = await H.search({ q: `${clean(title)} ${String(artist).split(",")[0]}`.trim(), filter: "songs", limit: 6, loc, lane });
     let best = null, top = 0;
     for (const t of found) {
       const nt = norm(t.title);
@@ -346,7 +375,7 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
   });
 
   H.suggest = async ({ q, loc }) => {
-    const yt = await getYT(loc);
+    const yt = await getYT(loc, "search");
     const s = await yt.music.getSearchSuggestions(q);
     return s.flatMap((sec) => (sec.contents || []).map((c) => T(c.suggestion))).filter(Boolean).slice(0, 8);
   };
@@ -359,22 +388,24 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
       const c = await H.counterpart({ id, title: list[0].title, artist: list[0].artists.join(", "), dur: list[0].duration, loc }).catch(() => null);
       if (c) { try { panel = await yt.music.getUpNext(c.videoId); list = dedupe((panel.contents || []).map(trackFromPanel).filter(Boolean), "videoId"); } catch { /* keep the video radio */ } }
     }
-    return await songify(list.slice(0, Math.max(limit, 50)), loc);
+    return await songify(list.slice(0, Math.max(limit, 50)), loc, 8);
   };
 
-  /** Swap music videos in a list for their YouTube Music song versions (album art, clean titles); five lookups at a time. */
-  async function songify(tracks, loc) {
+  /** Swap music videos in a list for their YouTube Music song versions (album art, clean titles). Songs are swapped again when they are
+   *  played, so a long list only has its first rows looked up. */
+  async function songify(tracks, loc, most = 30) {
+    let left = most;
     const out = new Array(tracks.length);
     let i = 0;
     const worker = async () => {
       while (i < tracks.length) {
         const k = i++, t = tracks[k];
-        if (!t.video) { out[k] = t; continue; }
-        const c = await H.counterpart({ id: t.videoId, title: t.title, artist: t.artists.join(", "), dur: t.duration, loc }).catch(() => null);
+        if (!t.video || (!swaps.has(t.videoId) && left-- <= 0)) { out[k] = t; continue; }
+        const c = await H.counterpart({ id: t.videoId, title: t.title, artist: t.artists.join(", "), dur: t.duration, loc, lane: "swap" }).catch(() => null);
         out[k] = c ? { ...c, swapped: true } : t;
       }
     };
-    await Promise.all([worker(), worker(), worker(), worker(), worker()]);
+    await Promise.all([worker(), worker(), worker()]);
     return dedupe(out, "videoId");
   }
   /** Songs only, when enough of them are left (a video with no song version is dropped from these shelves). */
@@ -555,12 +586,12 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
     return { albums: tidy(a, late.filter((r) => r.type === "album")), singles: tidy(s, late.filter((r) => r.type !== "album")) };
   });
 
-  H.artistsSearch = async ({ q, loc }) => {
-    const yt = await getYT(loc);
+  H.artistsSearch = async ({ q, loc, lane = "photos" }) => cached(`artists:${fold(q)}:${loc}`, 6 * 3600e3, async () => {
+    const yt = await getYT(loc, lane);
     const res = await yt.music.search(q, { type: "artist" });
     return flatSearch(res).filter((it) => it.item_type === "artist" && it.id).slice(0, 15)
       .map((it) => coll("artist", it.id, T(it.name), "", last(it.thumbnails)));
-  };
+  });
 
   /** Songs from the user's picked artists and languages, interleaved. */
   H.mix = async ({ artists = "", langs = "", loc }) => {
@@ -780,7 +811,7 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
   /** Addresses belong to the network they were issued on; forget them when the phone changes network. */
   const forgetStreams = () => streams.clear();
   /** Opens the sessions ahead of the first search and the first song. */
-  const warm = async (loc) => { await Promise.all([getYT(""), getYT(loc)]); };
+  const warm = async (loc) => { await Promise.all([getYT(""), getYT(loc), getYT(loc, "search")]); };
   async function findStream(id, quality, fresh, quick) {
     const key = `${id}:${quality}`, hit = streams.get(key);
     if (!fresh && hit && hit.expires > now() + 60e3 && (quick || !hit.unchecked)) return hit;

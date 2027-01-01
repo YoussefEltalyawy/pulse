@@ -14,13 +14,14 @@ struct LibraryView: View {
     @State private var picking = false
     @State private var importingAudio = false
     @State private var showSettings = false
+    @State private var path = NavigationPath()
     @AppStorage("ytSignedIn") private var signedIn = false
     @Environment(EngineHost.self) private var engine
     @Environment(PulseAccountStore.self) private var sync
 
     var body: some View {
         let lib = player.lib
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 NavigationLink(value: LibSource.likes) {
                     entry("heart.fill", "Liked songs", songsLabel(lib.likes.count))
@@ -126,6 +127,8 @@ struct LibraryView: View {
             .sheet(isPresented: $showSettings) { SettingsView().environment(player).environment(engine).environment(sync) }
             .navigationDestination(for: Coll.self) { CollectionScreen(coll: $0) }
         }
+        .environment(\.navPath, $path)
+        .opensPages(on: 3, path: $path)
     }
 
     /// A backup file in the web app's format (the web app can restore it too), handed to the share sheet.

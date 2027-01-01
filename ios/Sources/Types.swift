@@ -26,6 +26,11 @@ struct Coll: Codable, Identifiable, Hashable {
     var explicit: Bool? = nil
     var url: URL? { sizedURL(thumbnail, 400) }
 
+    /// An artist's page when only the name is known for certain; CollectionScreen finds the rest.
+    static func artist(named name: String, id: String? = nil) -> Coll { Coll(kind: "artist", id: id ?? nameOnly + name, title: name, subtitle: nil, thumbnail: nil) }
+    private static let nameOnly = "name:"
+    var needsLookup: Bool { id.hasPrefix(Self.nameOnly) }
+
     // the badge is decoration: an album saved before it was known is still the same album
     static func == (a: Coll, b: Coll) -> Bool { a.kind == b.kind && a.id == b.id && a.title == b.title && a.subtitle == b.subtitle && a.thumbnail == b.thumbnail }
     func hash(into h: inout Hasher) { h.combine(kind); h.combine(id) }

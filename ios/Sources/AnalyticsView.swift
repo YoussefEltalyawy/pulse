@@ -22,13 +22,17 @@ private struct WeekSummary: Identifiable {
     var id: TimeInterval { start.timeIntervalSince1970 }
 }
 
+/// The pages behind the two cards on top of the stats.
+private enum StatsPage: Hashable { case artists, songs }
+
 struct AnalyticsView: View {
     @Environment(PlayerModel.self) private var player
+    @State private var path = NavigationPath()
 
     var body: some View {
         let plays = player.lib.plays
         let lookup = trackLookup()
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 if plays.isEmpty {
                     emptyState
@@ -41,7 +45,24 @@ struct AnalyticsView: View {
             .pulseBackground()
             .navigationTitle("Stats")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { SettingsButton() } }
+            .navigationDestination(for: StatsPage.self) { page in
+                let b = board(plays)
+                switch page {
+                case .artists: TopArtistsDetailView(artists: b.artists, songs: b.songs, allPlays: plays, weekLabel: b.label, lookup: lookup)
+                case .songs: TopSongsDetailView(songs: b.songs, allPlays: plays, weekLabel: b.label, lookup: lookup)
+                }
+            }
+            .navigationDestination(for: Coll.self) { CollectionScreen(coll: $0) }
         }
+        .environment(\.navPath, $path)
+        .opensPages(on: 4, path: $path)
+    }
+
+    /// This week's songs and artists; everything so far while the week is still empty.
+    private func board(_ plays: [PlayEvent]) -> (songs: [SongStat], artists: [ArtistStat], label: String) {
+        let start = weekStart(for: Date()), week = songStats(inWeek(plays, start: start))
+        let songs = week.isEmpty ? songStats(plays) : week
+        return (songs, artistStats(songs), week.isEmpty ? "All time" : weekLabel(start))
     }
 
     private var emptyState: some View {
@@ -192,9 +213,7 @@ struct AnalyticsView: View {
             VStack(spacing: 12) {
                 minutesCard(minutes: minutes, plays: plays, streak: streak)
                 if let artist {
-                    NavigationLink {
-                        TopArtistsDetailView(artists: artists, songs: songs, allPlays: allPlays, weekLabel: weekLabel, lookup: lookup)
-                    } label: {
+                    NavigationLink(value: StatsPage.artists) {
                         artistCard(artist, songs: songs, lookup: lookup, artSize: 124)
                     }
                     .buttonStyle(.plain)
@@ -203,9 +222,7 @@ struct AnalyticsView: View {
             .frame(maxWidth: .infinity)
             VStack(spacing: 12) {
                 if let song {
-                    NavigationLink {
-                        TopSongsDetailView(songs: songs, allPlays: allPlays, weekLabel: weekLabel, lookup: lookup)
-                    } label: {
+                    NavigationLink(value: StatsPage.songs) {
                         songCard(song, lookup: lookup, artSize: 128)
                     }
                     .buttonStyle(.plain)
@@ -255,7 +272,7 @@ struct AnalyticsView: View {
             Text(artist.name).font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.75)
             HStack {
                 Spacer()
-                ArtistStatImage(artist: artist.name, fallback: rep, px: 400)
+                ArtistStatImage(artist: artist.name, fallback: rep)
                     .frame(width: artSize, height: artSize)
                 .clipShape(Circle())
                 .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
@@ -407,23 +424,27 @@ private func statsWeekStart(for date: Date) -> Date {
     return cal.date(from: parts) ?? cal.startOfDay(for: date)
 }
 
-private func weeksInSongTop10(_ song: SongStat, plays: [PlayEvent]) -> Int {
-    var weeks = Set<Date>()
-    for p in plays { weeks.insert(statsWeekStart(for: p.at)) }
-    return weeks.filter { start in
-        guard let end = Calendar.current.date(byAdding: .day, value: 7, to: start) else { return false }
-        let ids = plays.filter { $0.at >= start && $0.at < end }.map { $0.id }
-        var counts: [String: Int] = [:]
-        for id in ids { counts[id, default: 0] += 1 }
-        return counts.sorted { $0.value > $1.value }.prefix(10).contains { $0.key == song.id }
-    }.count
+/// In how many weeks each song (or artist) was among the ten most played. Counted in one pass over the plays.
+private func weeksInTop10(_ plays: [PlayEvent], by key: (PlayEvent) -> String) -> [String: Int] {
+    var week = Date.distantPast, next = Date.distantPast           // plays come in order, so the week rarely has to be worked out
+    var counts: [Date: [String: Int]] = [:]
+    for p in plays {
+        if p.at < week || p.at >= next {
+            week = statsWeekStart(for: p.at)
+            next = Calendar.current.date(byAdding: .day, value: 7, to: week) ?? week
+        }
+        counts[week, default: [:]][key(p), default: 0] += 1
+    }
+    var out: [String: Int] = [:]
+    for (_, c) in counts { for (k, _) in c.sorted(by: { $0.value > $1.value }).prefix(10) { out[k, default: 0] += 1 } }
+    return out
 }
 
 private struct ArtistStatImage: View {
     @Environment(EngineHost.self) private var engine
     let artist: String
     let fallback: Track?
-    var px: Int = 300
+    var px: Int = ArtistImages.px
     @State private var found: (artist: String, url: URL?)?
 
     var body: some View {
@@ -433,7 +454,7 @@ private struct ArtistStatImage: View {
         ZStack {
             if let url {
                 RemoteSquare(url: url, px: px)
-            } else if found?.artist == artist, let fallback {
+            } else if found?.artist == artist || ArtistImages.shared.hasNone(name: artist), let fallback {
                 Cover(track: fallback, radius: 0, px: px)
             } else {
                 ZStack { Theme.placeholder; Image(systemName: "person.fill").foregroundStyle(Theme.accent) }
@@ -442,7 +463,7 @@ private struct ArtistStatImage: View {
         .task(id: artist) {
             guard ArtistImages.shared.known(name: artist) == nil else { return }
             let name = artist, eng = engine
-            let u = await ArtistImages.shared.find(name: name) { try? await eng.get("/api/artists/search?q=\(EngineHost.encValue($0))", as: [Coll].self) }
+            let u = await ArtistImages.shared.find(name: name) { await eng.artists($0) }
             if !Task.isCancelled { found = (name, u) }
         }
     }
@@ -465,6 +486,7 @@ private struct TopSongsDetailView: View {
     let lookup: [String: Track]
 
     var body: some View {
+        let topWeeks = weeksInTop10(allPlays) { $0.id }
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -488,7 +510,7 @@ private struct TopSongsDetailView: View {
                                 }
                                 Spacer(minLength: 0)
                             }
-                            let weeks = weeksInSongTop10(song, plays: allPlays)
+                            let weeks = topWeeks[song.id] ?? 0
                             if weeks > 0 {
                                 Text("\(weeks) week\(weeks == 1 ? "" : "s") in top 10")
                                     .font(.body).foregroundStyle(Theme.muted)
@@ -526,20 +548,14 @@ private struct TopArtistsDetailView: View {
         songs.first { statsPrimaryArtist($0.artist) == artist.name }.map { statsTrack($0, lookup: lookup) }
     }
 
-    private func weeksInTop10(_ artist: ArtistStat) -> Int {
-        var weeks = Set<Date>()
-        for p in allPlays { weeks.insert(statsWeekStart(for: p.at)) }
-        return weeks.filter { start in
-            guard let end = Calendar.current.date(byAdding: .day, value: 7, to: start) else { return false }
-            var counts: [String: Int] = [:]
-            for p in allPlays where p.at >= start && p.at < end {
-                counts[statsPrimaryArtist(p.artist), default: 0] += 1
-            }
-            return counts.sorted { $0.value > $1.value }.prefix(10).contains { $0.key == artist.name }
-        }.count
+    /// The artist's page: with its id when a song of theirs brought it along.
+    private func page(_ artist: ArtistStat) -> Coll {
+        // "Tyler, The Creator" is listed here under the first part of the name
+        representative(artist)?.artistPages.first { !$0.needsLookup && ($0.title == artist.name || $0.title.hasPrefix(artist.name + ", ")) } ?? .artist(named: artist.name)
     }
 
     var body: some View {
+        let weeks = weeksInTop10(allPlays) { statsPrimaryArtist($0.artist) }
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -551,19 +567,20 @@ private struct TopArtistsDetailView: View {
                 Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
                 VStack(alignment: .leading, spacing: 26) {
                     ForEach(Array(artists.prefix(20).enumerated()), id: \.element.name) { i, artist in
-                        HStack(spacing: 14) {
+                        PushLink(value: page(artist)) { HStack(spacing: 14) {
                             Text("\(i + 1)").font(.title3).foregroundStyle(Theme.muted).frame(width: 24)
-                            ArtistStatImage(artist: artist.name, fallback: representative(artist), px: 220)
+                            ArtistStatImage(artist: artist.name, fallback: representative(artist))
                                 .frame(width: 76, height: 76)
                             .clipShape(Circle())
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(artist.name).font(.title3.weight(.semibold)).lineLimit(1)
-                                let weeks = weeksInTop10(artist)
+                                let weeks = weeks[artist.name] ?? 0
                                 Text(weeks > 0 ? "\(weeks) week\(weeks == 1 ? "" : "s") in top 10" : "\(artist.count) plays")
                                     .font(.body).foregroundStyle(Theme.muted)
                             }
                             Spacer(minLength: 0)
-                        }
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted)
+                        }.contentShape(Rectangle()) }
                     }
                 }
             }

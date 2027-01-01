@@ -9,6 +9,22 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
     var album: String? = nil
     var video: Bool? = nil     // a music video rather than a song
     var explicit: Bool? = nil  // true only when YouTube marks it explicit; nil means unknown
+    var artistIds: [String]? = nil   // one per name in `artist`; only for opening the artist's page
+
+    // a song saved before its artist ids were known is still the same song
+    static func == (a: Track, b: Track) -> Bool {
+        a.id == b.id && a.title == b.title && a.artist == b.artist && a.seconds == b.seconds && a.thumbnail == b.thumbnail
+            && a.album == b.album && a.video == b.video && a.explicit == b.explicit
+    }
+    func hash(into h: inout Hasher) { h.combine(id) }
+
+    /// The artists as pages to open. Without an id the page looks the artist up by name.
+    var artistPages: [Coll] {
+        let names = artist.components(separatedBy: ", ").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if let ids = artistIds, ids.count == 1 { return [.artist(named: artist, id: ids[0])] }       // "Tyler, The Creator" is one person
+        let ids = artistIds?.count == names.count ? artistIds : nil
+        return names.enumerated().map { i, n in Coll.artist(named: n, id: ids?[i]) }
+    }
 
     /// Colours used behind (or instead of) the cover.
     var colors: [Color] {
@@ -35,6 +51,8 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
         var secs = 0
         for part in (r.duration ?? "").split(separator: ":") { secs = secs * 60 + (Int(part) ?? 0) }
         self.init(id: r.videoId, title: title, artist: (r.artists ?? []).joined(separator: ", "), seconds: secs > 0 ? secs : 200, thumbnail: sizedURL(r.thumbnail, 400), album: r.album, video: r.video, explicit: r.explicit)
+        // an artist without a page has a name but no id, and then the ids no longer line up with the names
+        if let ids = r.artistIds, !ids.isEmpty, ids.count == r.artists?.count { artistIds = ids }
     }
 }
 

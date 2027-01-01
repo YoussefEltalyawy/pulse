@@ -44,8 +44,10 @@ struct MixView: View {
         loaded[name] = nil
     }
 
+    @State private var path = NavigationPath()
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if genres.isEmpty { empty } else { hero }
@@ -75,6 +77,8 @@ struct MixView: View {
             .task(id: stored + "|" + musicSource + "|" + LastFM.key) { await loadMissing() }
             .onChange(of: musicSource) { _, _ in loaded = [:] }
         }
+        .environment(\.navPath, $path)
+        .opensPages(on: 1, path: $path)
     }
 
     // MARK: - pieces

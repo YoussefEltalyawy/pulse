@@ -8,9 +8,10 @@ final class ArtistImages {
     static let shared = ArtistImages()
 
     private struct Saved: Codable { var url: String; var at: Date }
-    private struct Store: Codable { var ids: [String: Saved] = [:]; var names: [String: Saved] = [:] }
+    private struct Store: Codable { var ids: [String: Saved] = [:]; var names: [String: Saved] = [:]; var people: [String: String]? = [:] }        // people: name to artist id
     private var store = Store()
-    private var lookups: [String: Task<URL?, Never>] = [:]
+    private var lookups: [String: Task<Coll?, Never>] = [:]
+    private var nobody = Set<String>()                          // names YouTube Music answered without a match, until the next launch
     private var saving = false
     private let file: URL
     private static let keep: TimeInterval = 30 * 86_400
@@ -40,25 +41,49 @@ final class ArtistImages {
     /// A photo already known for a name (the listening stats only have names).
     func known(name: String) -> URL? { sizedURL(store.names[Self.key(name)]?.url, 400) }
 
+    /// There is no photo for this name, and that is certain (rather than not asked yet).
+    func hasNone(name: String) -> Bool { nobody.contains(Self.key(name)) }
+
     /// The photo for a name, looked up once.
     func find(name: String, search: @escaping @MainActor (String) async -> [Coll]?) async -> URL? {
         if let u = known(name: name) { return u }
+        return await artist(name: name, search: search) == nil ? nil : known(name: name)
+    }
+
+    /// The artist with this name, looked up once. A search that failed is tried again, and is never taken for "no such artist".
+    func artist(name: String, search: @escaping @MainActor (String) async -> [Coll]?) async -> Coll? {
         let key = Self.key(name)
-        guard !key.isEmpty else { return nil }
+        guard !key.isEmpty, !nobody.contains(key) else { return nil }
+        if let id = store.people?[key], let photo = store.names[key]?.url { return Coll(kind: "artist", id: id, title: name, subtitle: nil, thumbnail: photo) }
         if let running = lookups[key] { return await running.value }
-        let job = Task { @MainActor () -> URL? in
-            guard let found = await search(name), let c = Self.match(name, in: found) else { return nil }
-            remember(c)
-            guard let url = photo(c) else { return nil }
-            store.names[key] = Saved(url: url, at: Date())
-            save()
-            return sizedURL(url, 400)
+        let job = Task { @MainActor () -> Coll? in
+            for wait in [0, 1, 3] as [UInt64] {
+                if wait > 0 { try? await Task.sleep(nanoseconds: wait * 1_000_000_000) }
+                guard let found = await search(name) else { continue }
+                guard let c = Self.match(name, in: found), let url = c.thumbnail else { nobody.insert(key); return nil }
+                remember(c)
+                if store.names[key] == nil { store.names[key] = Saved(url: photo(c) ?? url, at: Date()) }
+                store.people = (store.people ?? [:]).merging([key: c.id]) { _, new in new }
+                save()
+                return c
+            }
+            return nil
         }
         lookups[key] = job
-        let url = await job.value
+        let c = await job.value
         lookups[key] = nil
-        return url
+        return c
     }
+
+    /// Gets the photos of your most played artists ready in the background, so the stats open with every face in place.
+    func warmUp(_ names: [String], search: @escaping @MainActor (String) async -> [Coll]?) async {
+        await withTaskGroup(of: Void.self) { group in
+            for n in names { group.addTask { @MainActor in _ = await self.find(name: n, search: search) } }
+        }
+        ImageCache.shared.prefetch(names.compactMap { known(name: $0).map { resized($0, ArtistImages.px) } }, maxPixels: CGFloat(ArtistImages.px))
+    }
+    /// The size the stats show photos at; one size everywhere, so each is downloaded once.
+    nonisolated static let px = 400
 
     /// The artist with this name. A stranger from the top of the list is worse than no photo.
     static func match(_ name: String, in found: [Coll]) -> Coll? {

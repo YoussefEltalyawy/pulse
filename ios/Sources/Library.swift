@@ -89,6 +89,21 @@ final class Library {
     private(set) var saved: [Coll] = []
     private(set) var playlistUses: [String: Int] = [:]
 
+    /// The artists the stats put on top: this week's first, then those of all time.
+    func topArtistNames(limit: Int) -> [String] {
+        func top(_ list: [PlayEvent]) -> [String] {
+            var secs: [String: Double] = [:]
+            for p in list {
+                let a = p.artist.components(separatedBy: ", ").first?.trimmingCharacters(in: .whitespaces) ?? ""
+                if !a.isEmpty { secs[a, default: 0] += p.secs }
+            }
+            return secs.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map { $0.key }
+        }
+        let week = Date().addingTimeInterval(-7 * 86_400)
+        var seen = Set<String>()
+        return Array((top(plays.filter { $0.at >= week }).prefix(limit) + top(plays)).filter { seen.insert($0).inserted }.prefix(limit))
+    }
+
     @ObservationIgnored var onMutation: (() -> Void)?
     @ObservationIgnored private var likeTs: [String: Double] = [:]
     @ObservationIgnored private var likeDel: [String: Double] = [:]

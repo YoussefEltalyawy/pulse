@@ -37,6 +37,14 @@ struct SearchModelTests {
         #expect(m.resultsFor == "new")
     }
 
+    @Test func aPassingFailureIsNeverShown() async throws {
+        var calls = 0
+        let m = SearchModel(defaults: store(), pauseMs: 0, retryMs: [5, 5], find: { calls += 1; if calls < 3 { throw URLError(.timedOut) }; return try self.found($0) }, suggest: { _ in [] })
+        m.type("halo")
+        for _ in 0..<200 where m.busy { #expect(!m.failed); try await Task.sleep(nanoseconds: 5_000_000) }
+        #expect(m.results != nil && !m.failed && calls == 3)
+    }
+
     @Test func goingBackToAnEarlierSearchIsInstant() async throws {
         var calls = 0
         let m = SearchModel(defaults: store(), pauseMs: 0, find: { calls += 1; return try self.found($0) }, suggest: { _ in [] })
@@ -49,7 +57,7 @@ struct SearchModelTests {
 
     @Test func aFailureIsShownAndCanBeRetried() async throws {
         var down = true
-        let m = SearchModel(defaults: store(), pauseMs: 0, find: { if down { throw URLError(.notConnectedToInternet) }; return try self.found($0) }, suggest: { _ in [] })
+        let m = SearchModel(defaults: store(), pauseMs: 0, retryMs: [5], find: { if down { throw URLError(.notConnectedToInternet) }; return try self.found($0) }, suggest: { _ in [] })
         m.type("halo"); try await settle(m)
         #expect(m.failed && m.results == nil)
         down = false
@@ -100,6 +108,36 @@ struct ArtistImagesTests {
         let first = await a.find(name: "Drake", search: search), again = await a.find(name: "Drake", search: search)
         #expect(first?.absoluteString.contains("/d=") == true && first == again && calls == 1)
         #expect(await a.find(name: "Nobody", search: search) == nil)
+    }
+
+    @Test func aFailedLookupIsTriedAgainAndAFoundArtistIsKeptForNextTime() async {
+        let f = file(), a = ArtistImages(file: f)
+        var calls = 0
+        let c = await a.artist(name: "Tommy Gun") { _ in calls += 1; return calls < 2 ? nil : [self.artist("UC7", "TOMMY GUN", "https://x/t=w60-h60")] }
+        #expect(c?.id == "UC7" && calls == 2)
+        a.writeNow()
+        let later = ArtistImages(file: f)
+        #expect(later.known(name: "tommy gun") != nil)
+        #expect(await later.artist(name: "Tommy Gun") { _ in calls += 1; return nil }?.id == "UC7")
+        #expect(calls == 2)
+    }
+
+    @Test func photosSavedByAnOlderVersionAreStillRead() throws {
+        let f = file()
+        try Data(#"{"ids":{"UC1":{"url":"https://x/a=w60-h60","at":\#(Date().timeIntervalSinceReferenceDate)}},"names":{"drake":{"url":"https://x/a=w60-h60","at":\#(Date().timeIntervalSinceReferenceDate)}}}"#.utf8).write(to: f)
+        #expect(ArtistImages(file: f).known(name: "Drake") != nil)
+    }
+
+    @Test func aSongLeadsToItsArtists() throws {
+        func track(_ json: String) throws -> Track { try #require(Track(try JSONDecoder().decode(RawTrack.self, from: Data(json.utf8)))) }
+        let duo = try track(#"{"videoId":"a","title":"T","artists":["Wingii","Husayn"],"artistIds":["UC1","UC2"]}"#)
+        #expect(duo.artistPages.map(\.id) == ["UC1", "UC2"] && duo.artistPages.map(\.title) == ["Wingii", "Husayn"])
+        let one = try track(#"{"videoId":"a","title":"T","artists":["Tyler, The Creator"],"artistIds":["UC3"]}"#)
+        #expect(one.artistPages.map(\.title) == ["Tyler, The Creator"])
+        let unsure = try track(#"{"videoId":"a","title":"T","artists":["A","B"],"artistIds":["UC9"]}"#)       // whose id is it?
+        #expect(unsure.artistPages.allSatisfy(\.needsLookup) && unsure.artistPages.count == 2)
+        #expect(duo == Track(id: "a", title: "T", artist: "Wingii, Husayn", seconds: 200))                      // ids don't make it another song
+        #expect(Track(id: "x", title: "T", artist: "", seconds: 1).artistPages.isEmpty)
     }
 
     @Test func theSquareCropIsKeptAtEverySize() {
