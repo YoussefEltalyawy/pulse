@@ -35,11 +35,12 @@ final class ExplicitIndex {
     func writeNow() { if let d = try? JSONEncoder().encode(entries) { try? d.write(to: file, options: .atomic) } }
 }
 
+@MainActor private final class AnsweredOnce { var done = false }
+
 /// The result of `work`, or nil when it takes longer than `seconds`. The work itself carries on; nobody waits for it.
 @MainActor
 func within<T: Sendable>(_ seconds: Double, _ work: @escaping @MainActor () async -> T?) async -> T? {
-    final class Once { var done = false }
-    let once = Once()
+    let once = AnsweredOnce()
     return await withCheckedContinuation { (c: CheckedContinuation<T?, Never>) in
         Task { @MainActor in
             let v = await work()

@@ -678,8 +678,8 @@ final class PlayerModel {
             try Task.checkCancellation()
             let file = try await download(info, t)
             try Task.checkCancellation()
-            let item = AVPlayerItem(url: file)
-            player.replaceCurrentItem(with: item)
+            let local = AVPlayerItem(url: file)
+            player.replaceCurrentItem(with: local)
             player.play()
             status = "Playing from a downloaded file"
             autoSave(t, file: file)
@@ -690,7 +690,6 @@ final class PlayerModel {
             isLoading = false
         }
     }
-
 
     /// Plays the address as it arrives, over the app's IPv4 connection or AVPlayer's own, whichever worked last first.
     /// Returns the item once it is ready to play; nil when both fail or take too long.
