@@ -13,6 +13,7 @@ import { MenuProvider, Tooltips } from "./components/ui";
 import { routeKey } from "./lib/nav";
 import { usePlayer } from "./lib/player";
 import { PulseProvider, usePulse } from "./lib/store";
+import { FloatingScrollbar } from "./components/FloatingScrollbar";
 import { useToast } from "./lib/toast";
 
 const scrolls = new Map<string, number>();
@@ -46,6 +47,7 @@ function Main() {
       {route.kind === "collection" && <CollectionView coll={route.coll} />}
       {route.kind === "discography" && <DiscographyView coll={route.coll} />}
       {route.kind === "mood" && <MoodView title={route.title} params={route.params} />}
+      <FloatingScrollbar within={box} />
     </main>
   );
 }
