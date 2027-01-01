@@ -65,6 +65,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pw" "$APPDATA/youssef/Pulse/data"
           cp desktop/scripts/demo-library.json "$APPDATA/youssef/Pulse/data/sync_doc.json"
           (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i playwright-core >/dev/null)
+          # WebView2 ignores the environment variable when run as an administrator, as it is here, but reads the policy
+          powershell -Command "New-Item -Force 'HKLM:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments' | New-ItemProperty -Name 'pulse-desktop.exe' -Value '--remote-debugging-port=9222 --autoplay-policy=no-user-gesture-required' | Out-Null"
           PW_DIR="$RUNNER_TEMP/pw" node desktop/scripts/live-check.mjs desktop/src-tauri/target/release/pulse-desktop.exe shots
 
       - name: Upload screenshots

@@ -1,6 +1,6 @@
 // Drives the built Windows app through WebView2's debugging port: real engine, real network, real windows.
 // Takes screenshots and measures how long things take. Run by .github/workflows/windows.yml after the build.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 
@@ -13,15 +13,21 @@ const app = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_
 app.on("exit", (c) => console.log("PULSE app ended with", c));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let browser, page;
+let browser, page, why;
 for (let i = 0; i < 60 && !page; i++) {
   await sleep(500);
   try {
     browser ??= await chromium.connectOverCDP("http://127.0.0.1:9222");
     page = browser.contexts()[0]?.pages()[0];
-  } catch { /* not up yet */ }
+  } catch (e) { why = e; /* not up yet */ }
 }
-if (!page) { console.log("PULSE BAD the window never opened"); app.kill(); process.exit(1); }
+if (!page) {
+  console.log("PULSE BAD could not reach the window:", String(why?.message ?? "no page").split("\n")[0], "| app running:", app.exitCode === null);
+  const ps = spawnSync("powershell", ["-Command", "Get-CimInstance Win32_Process | ? { $_.Name -match 'pulse|msedgewebview2' } | % { $_.Name + ' ' + $_.CommandLine }; Get-Process pulse-desktop | select MainWindowTitle, Responding | fl"], { encoding: "utf8" });
+  for (const l of (ps.stdout + ps.stderr).split("\n").filter((x) => x.trim())) console.log("PULSE   ", l.trim().slice(0, 700));
+  app.kill();
+  process.exit(1);
+}
 page.on("pageerror", (e) => console.log("PULSE page error:", String(e).slice(0, 200)));
 const say = (...a) => console.log("PULSE", ...a);
 const since = (t) => `${((Date.now() - t) / 1000).toFixed(2)}s`;
