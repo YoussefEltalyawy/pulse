@@ -60,7 +60,9 @@ final class StreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
             if !lock.withLock({ stopped }) {
                 playlist = text
                 StreamServer.shared.add(self)
-                return AVPlayerItem(url: URL(string: "http://127.0.0.1:\(port)/\(token)/list.m3u8")!)
+                let item = AVPlayerItem(url: URL(string: "http://127.0.0.1:\(port)/\(token)/list.m3u8")!)
+                item.preferredForwardBufferDuration = 1          // the first fragment is enough to start
+                return item
             }
         }
         return wholeFileItem()

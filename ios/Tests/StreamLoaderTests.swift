@@ -34,7 +34,7 @@ struct StreamLoaderTests {
 
     @Test func aSongStartsBeforeItHasFullyArrived() async throws {
         let data = try sample(), log = Requests()
-        let late = 200_000                                       // nothing past this point ever arrives
+        let late = 100_000                                       // nothing past this point ever arrives
         let loader = StreamLoader(size: data.count) { r in
             _ = await log.add(r)
             if r.lowerBound > late { try await Task.sleep(nanoseconds: 60_000_000_000) }

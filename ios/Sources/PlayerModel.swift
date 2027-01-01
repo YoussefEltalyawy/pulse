@@ -737,7 +737,9 @@ final class PlayerModel {
             switch item.status {
             case .readyToPlay:
                 // start with what is there instead of waiting for a comfortable buffer (unless it was paused meanwhile)
-                if player.timeControlStatus == .waitingToPlayAtSpecifiedRate, !item.isPlaybackBufferEmpty { player.playImmediately(atRate: speed) }
+                // (only at normal speed: at another one, AVPlayer can get stuck when told twice)
+                if speed == 1, player.timeControlStatus == .waitingToPlayAtSpecifiedRate, !item.isPlaybackBufferEmpty { player.playImmediately(atRate: 1) }
+                item.preferredForwardBufferDuration = 60         // it has started; from here on, stay well ahead
                 return true
             case .failed: return false
             default: try? await Task.sleep(nanoseconds: 50_000_000)
