@@ -35,8 +35,10 @@ jobs:
       - name: Generate the Xcode project
         working-directory: ios
         run: |
-          brew install xcodegen
-          xcodegen generate
+          # Homebrew compiles it from source on Intel, which takes seven minutes
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
 
       - name: Build (unsigned archive)
         working-directory: ios
@@ -92,8 +94,10 @@ jobs:
       - name: Generate the Xcode project
         working-directory: ios
         run: |
-          brew install xcodegen
-          xcodegen generate
+          # Homebrew compiles it from source on Intel, which takes seven minutes
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
 
       - name: Unit tests
         working-directory: ios

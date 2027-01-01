@@ -1,5 +1,5 @@
 import AVFoundation
-setvbuf(stdout, nil, _IONBF, 0)
+
 struct StreamInfo { let url: String; let size: Int? }
 let orig = try! Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
 @MainActor func run(_ name: String, cut: Int, latency: Double, rate: Float = 1, seek: Double? = nil, forward: Double = 0, end: Bool = false) async {
@@ -24,6 +24,7 @@ let orig = try! Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
     p.replaceCurrentItem(with: nil); l.stop()
 }
 @main struct Main { static func main() async {
+    setvbuf(stdout, nil, _IONBF, 0)
     await run("everything, 0.15 s a piece", cut: .max, latency: 0.15)
     await run("only the first 128 KB", cut: 131072, latency: 0.15)
     await run("only the first 128 KB, short buffer", cut: 131072, latency: 0.15, forward: 1)
