@@ -134,6 +134,10 @@ jobs:
           shot search-under-load 20 -pulse-load -pulse-search "tommy"
           shot artist 14 -pulse-artist UCaA0_e02nT85T8h3xMclMvA
           shot artist-by-name 14 -pulse-open "Tommy Gun"
+          for f in shots/*.png; do          # readable from the log as well
+            n=$(basename "$f" .png); sips -s format jpeg -s formatOptions 70 -Z 1100 "$f" --out "shots/$n.jpg" > /dev/null
+            base64 -b 4000 -i "shots/$n.jpg" | sed "s/^/SHOT $n /"
+          done
 
       - uses: actions/upload-artifact@v4
         if: always()

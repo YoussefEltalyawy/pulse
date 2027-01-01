@@ -12,6 +12,10 @@ struct SyncTrack: Codable, Equatable {
     var thumbnail: String?
     var album: String?
     var video: Bool?
+    var explicit: Bool?
+    var artistIds: [String]?
+    var artistId: String?                  // the first artist, as the desktop app keeps it
+    var albumId: String?
 
     init(_ t: Track) {
         self.id = t.id
@@ -21,18 +25,26 @@ struct SyncTrack: Codable, Equatable {
         self.thumbnail = t.thumbnail?.absoluteString
         self.album = t.album
         self.video = t.video
+        self.explicit = t.explicit
+        self.artistIds = t.artistIds
+        self.artistId = t.artistIds?.first
+        self.albumId = t.albumId
     }
 
     func toTrack() -> Track {
-        Track(
+        var t = Track(
             id: id,
             title: title,
             artist: artist,
             seconds: seconds,
             thumbnail: thumbnail.flatMap { URL(string: $0) },
             album: album,
-            video: video
+            video: video,
+            explicit: explicit
         )
+        t.artistIds = artistIds ?? (artist.contains(", ") ? nil : artistId.map { [$0] })
+        t.albumId = albumId
+        return t
     }
 }
 
@@ -248,6 +260,18 @@ final class PulseAccountStore {
     private var pushTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
     private var prefTimestamps: [String: Double] = [:]
+    /// Counts local changes, so an answer from the server can't wipe what was changed while it was on its way.
+    private var changes = 0
+    private var exchanging = false
+    /// There are changes the server has not seen, also after a restart: fetching its state first would undo them.
+    private var unsent: Bool {
+        get { UserDefaults.standard.bool(forKey: "pulseSyncUnsent") }
+        set { UserDefaults.standard.set(newValue, forKey: "pulseSyncUnsent") }
+    }
+    private func noteChange() {
+        changes += 1
+        unsent = true
+    }
 
     private let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -274,6 +298,7 @@ final class PulseAccountStore {
     func attach(library: Library) {
         self.library = library
         library.onMutation = { [weak self] in
+            self?.noteChange()
             self?.schedulePush()
         }
     }
@@ -281,6 +306,7 @@ final class PulseAccountStore {
     func markPreferenceChanged(_ key: String) {
         prefTimestamps[key] = Date().timeIntervalSince1970 * 1000
         UserDefaults.standard.set(prefTimestamps, forKey: "pulseSyncPrefTs")
+        noteChange()
         schedulePush()
     }
 
@@ -381,7 +407,8 @@ final class PulseAccountStore {
 
     /// Lightweight 15s check: only fetches full state when remote revision advanced.
     func checkAndPull() async {
-        guard isSignedIn, let url = endpoint(base: serverURL, path: "/sync/version") else { return }
+        guard isSignedIn, !exchanging, let url = endpoint(base: serverURL, path: "/sync/version") else { return }
+        if unsent { await syncNow(); return }
         do {
             let ver: SyncVersionResponse = try await authorizedRequest(url: url, method: "GET", body: Optional<Int>.none)
             if ver.revision > revision {
@@ -393,11 +420,15 @@ final class PulseAccountStore {
     }
 
     func pullState() async {
-        guard isSignedIn, let lib = library, let url = endpoint(base: serverURL, path: "/sync/state") else { return }
+        guard isSignedIn, !exchanging, let lib = library, let url = endpoint(base: serverURL, path: "/sync/state") else { return }
+        if unsent { await syncNow(); return }
+        exchanging = true
+        defer { exchanging = false }
         status = .syncing
+        let before = changes
         do {
             let resp: SyncStateResponse = try await authorizedRequest(url: url, method: "GET", body: Optional<Int>.none)
-            applyRemote(resp, to: lib)
+            if changes == before { applyRemote(resp, to: lib) } else { schedulePush() }      // the push brings both together
             status = .synced
         } catch {
             status = .error(error.localizedDescription)
@@ -407,11 +438,19 @@ final class PulseAccountStore {
     /// Push local state to server, merge deterministically in D1, and apply merged result locally.
     func syncNow() async {
         guard isSignedIn, let lib = library, let url = endpoint(base: serverURL, path: "/sync/push") else { return }
+        // one exchange at a time: two at once could both renew the sign-in, and the second would be turned away
+        if exchanging { schedulePush(); return }
+        exchanging = true
+        defer { exchanging = false }
         status = .syncing
+        let before = changes
         do {
             let doc = lib.exportSyncDocument(preferences: collectPreferences())
             let resp: SyncStateResponse = try await authorizedRequest(url: url, method: "POST", body: SyncPushBody(state: doc))
-            applyRemote(resp, to: lib)
+            if changes == before {
+                applyRemote(resp, to: lib)
+                unsent = false
+            } else { schedulePush() }                          // something changed while this was on its way: send that too
             status = .synced
         } catch {
             status = .error(error.localizedDescription)

@@ -127,7 +127,11 @@ const toColls = (raw: unknown, kind?: string): Coll[] =>
 
 export function resizeCover(url: string, px = 400): string {
   if (url.includes("ytimg.com")) return url;
-  if (/=w\d+-h\d+/.test(url)) return url.replace(/=w\d+-h\d+.*$/, `=w${px}-h${px}-l90-rj`);
+  if (/=w\d+-h\d+/.test(url)) {
+    // "-p" is YouTube's own square crop around the face; without it an artist's photo is framed differently at each size
+    const crop = /=w\d+-h\d+-p(-|$)/.test(url) ? "-p" : "";
+    return url.replace(/=w\d+-h\d+.*$/, `=w${px}-h${px}${crop}-l90-rj`);
+  }
   if (/=s\d+/.test(url)) return url.replace(/=s\d+.*$/, `=s${px}`);
   return url;
 }
@@ -210,6 +214,8 @@ export async function fetchRadioQueue(videoId: string): Promise<Track[]> {
 }
 
 export interface CollectionPage {
+  /** An artist's real id, when the page was opened by name. */
+  id?: string;
   kind: string;
   title: string;
   subtitle?: string;
@@ -239,6 +245,7 @@ export async function fetchCollectionPage(kind: string, id: string): Promise<Col
 
 async function loadCollectionPage(kind: string, id: string): Promise<CollectionPage> {
   const res = await engineApi<{
+    id?: string;
     kind?: string;
     title?: string;
     subtitle?: string;
@@ -249,6 +256,7 @@ async function loadCollectionPage(kind: string, id: string): Promise<CollectionP
     singles?: RawColl[];
   }>(`/api/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`);
   return {
+    id: res.id,
     kind: res.kind ?? kind,
     title: res.title ?? "Collection",
     subtitle: res.subtitle || undefined,

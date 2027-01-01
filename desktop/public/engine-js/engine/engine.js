@@ -517,14 +517,25 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
     };
   });
 
-  H.artist = async ({ id, loc }) => {
+  /** The page of an artist known only by name ("name:Wegz"), for songs saved without one. Better none than a stranger's. */
+  async function artistId(id, loc) {
+    if (!String(id).startsWith("name:")) return id;
+    const name = id.slice(5), want = fold(name), found = await H.artistsSearch({ q: name, loc });
+    const near = (k) => k.length >= 4 && want.length >= 4 && (k.includes(want) || want.includes(k));
+    const c = found.find((x) => fold(x.title) === want) || found.find((x) => near(fold(x.title)));
+    if (!c) throw Object.assign(new Error(`No artist called ${name}`), { status: 404 });
+    return c.id;
+  }
+
+  H.artist = async ({ id: asked, loc }) => {
+    const id = await artistId(asked, loc);
     const yt = await getYT(loc);
     const a = await yt.music.getArtist(id);
     const h = a.header, name = T(h?.title), thumb = last(h?.thumbnail?.contents);
     const sec = (re) => (a.sections || []).find((s) => re.test(T(s.header?.title ?? s.title)));
     const songs = (sec(/top songs/i)?.contents || []).map((it) => trackFromList(it, { artists: [name], artistIds: [id], thumbnail: thumb })).filter(Boolean);
     const shelf = (re) => (sec(re)?.contents || []).map((it) => collFromTwoRow(it, "album")).filter(Boolean);
-    return { kind: "artist", title: name, thumbnail: thumb, subtitle: "", meta: "", tracks: songs, albums: shelf(/^albums$/i), singles: shelf(/^singles/i), radioVideoId: songs[0]?.videoId ?? null };
+    return { kind: "artist", id, title: name, thumbnail: thumb, subtitle: "", meta: "", tracks: songs, albums: shelf(/^albums$/i), singles: shelf(/^singles/i), radioVideoId: songs[0]?.videoId ?? null };
   };
 
   /**
@@ -532,7 +543,8 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
    * are behind each shelf's "More" button. An album search by name adds releases credited to the same artist id that
    * YouTube leaves off the page.
    */
-  H.discography = async ({ id, loc }) => cached(`disco:${id}:${loc}`, 30 * 60e3, async () => {
+  H.discography = async ({ id: asked, loc }) => cached(`disco:${asked}:${loc}`, 30 * 60e3, async () => {
+    const id = await artistId(asked, loc);
     const yt = await getYT(loc);
     const page = await rawBrowse(yt, { browseId: id });
     const name = rawText(collect(page.header, "title")[0]);
@@ -740,7 +752,7 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
     const p = u.searchParams, seg = u.pathname.split("/").filter(Boolean);   // ["api", "search"]
     const loc = p.get("loc") || "";
     if (seg[0] !== "api") throw Object.assign(new Error("unsupported path " + u.pathname), { status: 404 });
-    const [, name, arg] = seg;
+    const [, name] = seg, arg = seg[2] == null ? undefined : decodeURIComponent(seg[2]);
     switch (name) {
       case "search": return H.search({ q: p.get("q") || "", filter: p.get("filter") || "songs", limit: Number(p.get("limit")) || 40, loc });
       case "find": return H.find({ q: p.get("q") || "", videos: p.get("videos") !== "0", loc });

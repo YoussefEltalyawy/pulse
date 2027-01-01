@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { fetchArtistMix, fetchCharts, fetchCollectionPage, fetchExplore, fetchQuickPicks } from "../lib/engine";
+import { artistIdOf, firstArtist, useArtistPhoto } from "../lib/artists";
+import { fetchArtistMix, fetchCharts, fetchCollectionPage, fetchExplore, fetchQuickPicks, fetchRadioQueue } from "../lib/engine";
 import { artworkColor } from "../lib/color";
 import type { NavRoute } from "../lib/nav";
 import type { PlaySource } from "../lib/player";
@@ -28,7 +29,7 @@ let data: HomeData = (() => {
 })();
 
 /** What was on the home page last time shows at once; each part is replaced as soon as its new version arrives. */
-function useHome() {
+function useHome(seed: Track | undefined, known: Set<string>) {
   const [home, setHome] = useState(data);
   const [pending, setPending] = useState(fetchedAt === 0);
   const [failed, setFailed] = useState(false);
@@ -48,12 +49,15 @@ function useHome() {
     setPending(true);
     setFailed(false);
     void (async () => {
+      // songs like the one played last; worldwide hits before anything has been played
+      const picks = seed ? fetchRadioQueue(seed.id).then((r) => r.filter((t) => !known.has(t.id)).slice(0, 24)) : Promise.resolve([]);
       await Promise.allSettled([
         fetchExplore().then((e) => put({ newReleases: e.newReleases })),
         fetchCharts().then((c) => put({ charts: c.playlists, artists: c.artists })),
       ]);
-      // twenty-odd searches: after everything else
-      await fetchQuickPicks().then((quick) => put({ quick }), () => {});
+      const near = await picks;
+      if (near.length >= 6) put({ quick: near });
+      else await fetchQuickPicks().then((quick) => put({ quick }), () => {});
       if (ok) fetchedAt = Date.now();
       if (!alive) return;
       setPending(false);
@@ -105,13 +109,14 @@ const MIX_COLORS = ["#56e0d8", "#f5a3c7", "#ffd24a", "#a6e36e", "#ff9a62", "#b8a
 function MixCard({ m, i }: { m: Mix; i: number }) {
   const source = { key: `mix:${m.name}`, title: m.name };
   const { playing, toggle } = usePlaySource(source);
+  const photo = useArtistPhoto(m.artists[0]?.name ?? "");
   const play = () => toggle(() => fetchArtistMix(m.artists.map((a) => a.id)));
   return (
     <Card
       title={`${m.artists.map((a) => a.name).join(", ")} and more`}
       art={
         <div className="mix-art">
-          <Cover src={m.artists[0]?.thumb} px={360} />
+          <Cover src={photo ?? m.artists[0]?.thumb} px={360} />
           <span className="mix-label">
             Daily Mix <b style={{ background: MIX_COLORS[i % MIX_COLORS.length] }}>{String(i + 1).padStart(2, "0")}</b>
           </span>
@@ -130,7 +135,7 @@ const BASE = "#1f4650";
 
 export function HomeView() {
   const { prefs, likes, playlists, history, saved, plays, setRoute, session } = usePulse();
-  const { home, pending, failed, retry } = useHome();
+  const { home, pending, failed, retry } = useHome(history[0] ?? likes[0], useMemo(() => new Set(likes.map((t) => t.id)), [likes]));
   const [filter, setFilter] = useState<Filter>("all");
   const [tint, setTint] = useState(BASE);
 
@@ -166,13 +171,16 @@ export function HomeView() {
     const by = new Map<string, { id: string; name: string; count: number; thumb?: string | null }>();
     const known = new Map([...likes, ...history].map((t) => [t.id, t]));
     for (const t of [...likes, ...history]) {
-      if (!t.artistId) continue;
-      const cur = by.get(t.artistId) ?? { id: t.artistId, name: t.artist.split(",")[0], count: 0, thumb: t.thumbnail };
+      const id = artistIdOf(t);
+      if (!id) continue;
+      const name = firstArtist(t);
+      const cur = by.get(name) ?? { id, name, count: 0, thumb: t.thumbnail };
+      if (t.artistId) cur.id = t.artistId;
       cur.count += 1;
-      by.set(t.artistId, cur);
+      by.set(name, cur);
     }
     for (const p of plays) {
-      const a = by.get(known.get(p.id)?.artistId ?? "");
+      const a = by.get(firstArtist(known.get(p.id) ?? p));
       if (a) a.count += 1;
     }
     const top = [...by.values()].sort((a, b) => b.count - a.count).slice(0, 18);
@@ -220,7 +228,7 @@ export function HomeView() {
           </Shelf>
         )}
         {show("new") && home.newReleases && (
-          <Shelf title="New releases for you">
+          <Shelf title="New releases">
             {home.newReleases.map((c) => (
               <CollCard key={c.id} c={c} />
             ))}

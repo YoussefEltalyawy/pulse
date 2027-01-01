@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { artistIdOf, firstArtist } from "../lib/artists";
 import { fetchCollectionPage, peekCollection, type CollectionPage } from "../lib/engine";
 import { useLyrics } from "../lib/lyrics";
 import { artistRoute } from "../lib/nav";
@@ -122,7 +123,7 @@ function AboutArtist({ id, name }: { id: string; name: string }) {
       window.clearTimeout(timer);
     };
   }, [id]);
-  const coll = { kind: "artist", id, title: page?.title || name, thumbnail: page?.thumbnail ?? null };
+  const coll = { kind: "artist", id: page?.id ?? id, title: page?.title || name, thumbnail: page?.thumbnail ?? null };
   return (
     <div className="np-card about" role="button" onClick={() => setRoute(artistRoute(id, name))}>
       {page?.thumbnail && <Cover src={page.thumbnail} px={640} className="about-photo" />}
@@ -163,7 +164,7 @@ function NowPlaying({ t }: { t: Track }) {
           <a className={`np-title ${t.albumId ? "" : "plain"}`} dir="auto" onClick={() => t.albumId && setRoute({ kind: "collection", coll: { kind: "album", id: t.albumId, title: t.album ?? "Album", thumbnail: t.thumbnail } })}>
             {t.title}
           </a>
-          <a className={`np-artist ${t.artistId ? "" : "plain"}`} dir="auto" onClick={() => t.artistId && setRoute(artistRoute(t.artistId, t.artist.split(",")[0]))}>
+          <a className={`np-artist ${artistIdOf(t) ? "" : "plain"}`} dir="auto" onClick={() => artistIdOf(t) && setRoute(artistRoute(artistIdOf(t)!, firstArtist(t)))}>
             {t.artist}
           </a>
         </div>
@@ -177,7 +178,7 @@ function NowPlaying({ t }: { t: Track }) {
           </div>
         </div>
       )}
-      {t.artistId && <AboutArtist id={t.artistId} name={t.artist.split(",")[0]} />}
+      {artistIdOf(t) && <AboutArtist id={artistIdOf(t)!} name={firstArtist(t)} />}
       {nextUp && (
         <div className="np-card">
           <div className="np-card-head">

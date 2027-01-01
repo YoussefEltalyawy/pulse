@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { artistIdOf, firstArtist } from "../lib/artists";
 import { artistRoute } from "../lib/nav";
 import { player, usePlayer, usePosition } from "../lib/player";
 import { usePulse } from "../lib/store";
@@ -125,7 +126,7 @@ export function PlayerBar() {
               >
                 {t.title}
               </a>
-              <a className={`player-artist ${t.artistId ? "" : "plain"}`} dir="auto" onClick={() => t.artistId && setRoute(artistRoute(t.artistId, t.artist.split(",")[0]))}>
+              <a className={`player-artist ${artistIdOf(t) ? "" : "plain"}`} dir="auto" onClick={() => artistIdOf(t) && setRoute(artistRoute(artistIdOf(t)!, firstArtist(t)))}>
                 {t.artist}
               </a>
             </div>

@@ -110,6 +110,7 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
       return { stack, index: stack.length - 1 };
     });
   }, []);
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__go = setRoute;
   const goBack = useCallback(() => setNav((p) => ({ ...p, index: Math.max(0, p.index - 1) })), []);
   const goForward = useCallback(() => setNav((p) => ({ ...p, index: Math.min(p.stack.length - 1, p.index + 1) })), []);
   const [searchQuery, setSearchQuery] = useState("");

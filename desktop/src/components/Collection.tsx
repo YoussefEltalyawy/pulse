@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Disc3, ListEnd, ListPlus, Pencil, Trash2 } from "lucide-react";
+import { firstArtist } from "../lib/artists";
 import { fetchCollectionPage, fetchDiscography, peekCollection, type CollectionPage } from "../lib/engine";
 import { artistRoute, routeKey } from "../lib/nav";
 import { player, usePlayer, type PlaySource } from "../lib/player";
@@ -84,7 +85,7 @@ export function CollectionView({ coll }: { coll: Coll }) {
 
   const label = isArtist ? "Artist" : isAlbum ? "Album" : "Playlist";
   const sub = data?.subtitle || coll.subtitle;
-  const savedColl: Coll = { ...coll, title, thumbnail: thumb ?? null, subtitle: sub ?? null };
+  const savedColl: Coll = { ...coll, id: data?.id ?? coll.id, title, thumbnail: thumb ?? null, subtitle: sub ?? null };
   const artist = isAlbum ? tracks.find((t) => t.artistId) : undefined;
 
   const more = (e: React.MouseEvent) =>
@@ -160,7 +161,7 @@ export function CollectionView({ coll }: { coll: Coll }) {
         ) : !data ? (
           <SkeletonRows count={10} />
         ) : isArtist ? (
-          <ArtistBody data={data} coll={{ ...coll, title }} source={source} />
+          <ArtistBody data={data} coll={{ ...coll, id: data.id ?? coll.id, title }} source={source} />
         ) : (
           <>
             <TrackTable tracks={tracks} source={source} showAlbum={!isAlbum} showCover={!isAlbum} />
@@ -203,7 +204,7 @@ function ArtistBody({ data, coll, source }: { data: CollectionPage; coll: Coll; 
   const { releases } = useReleases(coll.id, { albums: data.albums, singles: data.singles });
   const albums = releases?.albums ?? [];
   const singles = releases?.singles ?? [];
-  const mine = likes.filter((t) => t.artistId === coll.id);
+  const mine = likes.filter((t) => (t.artistId ? t.artistId === coll.id : firstArtist(t) === coll.title));
   const popular = useMemo(() => [...albums.slice(0, 8), ...singles.slice(0, 8)].sort((a, b) => yearOf(b) - yearOf(a)), [albums, singles]);
   const shown = (kind === "popular" ? popular : kind === "albums" ? albums : singles).slice(0, 20);
   const kinds: Array<[typeof kind, string]> = [["popular", "Latest releases"]];

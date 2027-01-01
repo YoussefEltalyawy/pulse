@@ -46,6 +46,14 @@ struct SyncTests {
         #expect(libB.plays.count == 1)
     }
 
+    @Test func whatTheDesktopKnowsAboutASongSurvivesTheTrip() throws {
+        let json = #"{"id":"a","title":"T","artist":"Wegz","seconds":1,"artistId":"UC1","albumId":"MPREb1","explicit":true}"#
+        let t = try JSONDecoder().decode(SyncTrack.self, from: Data(json.utf8)).toTrack()
+        #expect(t.artistPages.first?.id == "UC1")
+        let back = SyncTrack(t)
+        #expect(back.artistId == "UC1" && back.albumId == "MPREb1" && back.explicit == true)
+    }
+
     @Test func mutationCallbackFiresOnLocalEditsButNotRemoteApply() {
         let lib = makeLibrary()
         var count = 0

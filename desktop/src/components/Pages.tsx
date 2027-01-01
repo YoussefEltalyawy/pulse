@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Cloud, RefreshCw, Sparkles } from "lucide-react";
+import { artistIdOf, firstArtist, useArtistPhoto } from "../lib/artists";
 import { fetchArtistMix, fetchGenre } from "../lib/engine";
 import { artistRoute } from "../lib/nav";
 import { player } from "../lib/player";
@@ -12,6 +13,12 @@ import { Card, Chips, CollCard, EmptyState, PlayCircle, Shelf, SkeletonRows, Tra
 const GENRES = ["Pop", "Hip-Hop", "Arabic", "Rock", "R&B", "Chill", "Workout", "Focus", "Indie", "Electronic", "Jazz", "Classical", "Afrobeats", "K-Pop", "Latin", "Sleep"];
 const genreCache = new Map<string, { songs: Track[]; playlists: Coll[] }>();
 
+function StatArtist({ a, onOpen }: { a: { name: string; count: number; thumb?: string | null }; onOpen: () => void }) {
+  const photo = useArtistPhoto(a.name);
+  // the song's cover only stands in when there is no photo, so the picture never changes in front of you
+  return <Card title={a.name} subtitle={`${a.count} plays`} image={photo === undefined ? null : photo ?? a.thumb} round onOpen={onOpen} />;
+}
+
 export function MixView() {
   const { likes, history } = usePulse();
   const [genre, setGenre] = useState<string>("Pop");
@@ -20,7 +27,11 @@ export function MixView() {
 
   const artistIds = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const t of [...likes, ...history]) if (t.artistId) counts.set(t.artistId, (counts.get(t.artistId) ?? 0) + 1);
+    const ids = new Map([...likes, ...history].filter((t) => t.artistId).map((t) => [firstArtist(t), t.artistId!]));
+    for (const t of [...likes, ...history]) {
+      const id = ids.get(firstArtist(t)) ?? artistIdOf(t);
+      if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
     return Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1])
       .slice(0, 6)
@@ -150,14 +161,7 @@ export function StatsView() {
           <>
             <Shelf title="Top artists">
               {topArtists.map((a) => (
-                <Card
-                  key={a.name}
-                  title={a.name}
-                  subtitle={`${a.count} plays`}
-                  image={a.thumb}
-                  round
-                  onOpen={() => a.id && setRoute(artistRoute(a.id, a.name))}
-                />
+                <StatArtist key={a.name} a={a} onOpen={() => setRoute(artistRoute(a.id || `name:${a.name}`, a.name))} />
               ))}
             </Shelf>
             <h2 className="section-h2" style={{ marginTop: 24 }}>

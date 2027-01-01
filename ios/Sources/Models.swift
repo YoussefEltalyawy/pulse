@@ -10,6 +10,7 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
     var video: Bool? = nil     // a music video rather than a song
     var explicit: Bool? = nil  // true only when YouTube marks it explicit; nil means unknown
     var artistIds: [String]? = nil   // one per name in `artist`; only for opening the artist's page
+    var albumId: String? = nil
 
     // a song saved before its artist ids were known is still the same song
     static func == (a: Track, b: Track) -> Bool {
@@ -51,6 +52,7 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
         var secs = 0
         for part in (r.duration ?? "").split(separator: ":") { secs = secs * 60 + (Int(part) ?? 0) }
         self.init(id: r.videoId, title: title, artist: (r.artists ?? []).joined(separator: ", "), seconds: secs > 0 ? secs : 200, thumbnail: sizedURL(r.thumbnail, 400), album: r.album, video: r.video, explicit: r.explicit)
+        albumId = r.albumId
         // an artist without a page has a name but no id, and then the ids no longer line up with the names
         if let ids = r.artistIds, !ids.isEmpty, ids.count == r.artists?.count { artistIds = ids }
     }

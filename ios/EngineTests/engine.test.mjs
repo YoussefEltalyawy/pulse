@@ -108,3 +108,15 @@ test("search fails only when nothing could be reached", async () => {
   const e = engine(() => { throw new Error("offline"); });
   await assert.rejects(e.handle("/api/find?q=tommy&videos=0"), /offline/);
 });
+
+test("an artist known only by name opens the right page, and never a stranger's", async () => {
+  const row = (name, id) => ({ item_type: "artist", id, name, thumbnails: [{ url: "https://x/" + id }] });
+  let asked = null;
+  const e = engine(() => ({}), { music: {
+    search: async () => ({ contents: [{ contents: [row("Wegzz Fans", "UCfan"), row("Wegz", "UCwegz")] }] }),
+    getArtist: async (id) => { asked = id; return { header: { title: "Wegz" }, sections: [] }; },
+  } });
+  assert.equal((await e.handle("/api/artist/name%3AWegz")).id, "UCwegz");
+  assert.equal(asked, "UCwegz");
+  await assert.rejects(e.handle("/api/artist/name%3AUmm%20Kulthum"), /No artist/);
+});

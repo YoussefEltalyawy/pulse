@@ -46,9 +46,33 @@ jobs:
         working-directory: desktop
         run: npm ci
 
+      - name: Rust tests
+        working-directory: desktop/src-tauri
+        run: |
+          mkdir -p ../dist
+          cargo test --release
+
       - name: Build Pulse Windows installers (NSIS & MSI)
         working-directory: desktop
         run: npx tauri build
+
+      # the real app against the real YouTube Music; it depends on YouTube answering a data centre, so it never fails the run
+      - name: Live check with screenshots
+        continue-on-error: true
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" "$APPDATA/youssef/Pulse/data"
+          cp desktop/scripts/demo-library.json "$APPDATA/youssef/Pulse/data/sync_doc.json"
+          (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i playwright-core >/dev/null)
+          PW_DIR="$RUNNER_TEMP/pw" node desktop/scripts/live-check.mjs desktop/src-tauri/target/release/pulse-desktop.exe shots
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots/
 
       - name: Upload Windows installers
         uses: actions/upload-artifact@v4

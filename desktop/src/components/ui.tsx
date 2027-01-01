@@ -1,5 +1,6 @@
 import React, { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Disc3, Link, ListEnd, ListStart, Radio, Trash2, User } from "lucide-react";
+import { artistIdOf, firstArtist } from "../lib/artists";
 import { fetchCollectionPage, fetchRadioQueue, resizeCover } from "../lib/engine";
 import { artistRoute } from "../lib/nav";
 import { player, usePlayer, type PlaySource } from "../lib/player";
@@ -370,7 +371,7 @@ export function useTrackMenu() {
             player.play(t, [t, ...radio.filter((r) => r.id !== t.id)], { key: `radio:${t.id}`, title: `${t.title} Radio` })
           ),
       },
-      ...(t.artistId ? [{ label: "Go to artist", icon: <User size={16} />, onClick: () => p.setRoute(artistRoute(t.artistId!, t.artist.split(",")[0])) }] : []),
+      ...(artistIdOf(t) ? [{ label: "Go to artist", icon: <User size={16} />, onClick: () => p.setRoute(artistRoute(artistIdOf(t)!, firstArtist(t))) }] : []),
       ...(t.albumId
         ? [{ label: "Go to album", icon: <Disc3 size={16} />, onClick: () => p.setRoute({ kind: "collection", coll: { kind: "album", id: t.albumId!, title: t.album ?? "Album", thumbnail: t.thumbnail } }) }]
         : []),
@@ -467,13 +468,13 @@ const TrackRow = memo(function TrackRow({ t, i, current, playing, selected, down
                 E
               </span>
             )}
-            {t.video && <span className="badge">VIDEO</span>}
+            {t.video && showCover && <span className="badge">VIDEO</span>}
             {downloaded && (
               <span className="accent dl-mark" title="Downloaded">
                 <DownloadedIcon size={14} />
               </span>
             )}
-            {t.artistId ? (
+            {artistIdOf(t) ? (
               <a
                 dir="auto"
                 onClick={(e) => {
@@ -572,7 +573,7 @@ export function TrackTable({
     menu: (e, i) => openMenu(e, tracks[i], { playlistId }),
     go: (t, to) =>
       setRoute(
-        to === "artist" ? artistRoute(t.artistId!, t.artist.split(",")[0]) : { kind: "collection", coll: { kind: "album", id: t.albumId!, title: t.album!, thumbnail: t.thumbnail } }
+        to === "artist" ? artistRoute(artistIdOf(t)!, firstArtist(t)) : { kind: "collection", coll: { kind: "album", id: t.albumId!, title: t.album!, thumbnail: t.thumbnail } }
       ),
   };
   return (

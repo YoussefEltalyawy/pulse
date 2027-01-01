@@ -14,6 +14,7 @@ struct RawTrack: Decodable {
     let artists: [String]?
     var artistIds: [String]? = nil
     let album: String?
+    var albumId: String? = nil
     let video: Bool?
     let explicit: Bool?
     let duration: String?
