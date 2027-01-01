@@ -1,91 +1,77 @@
-import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Clock3,
-  Disc3,
-  Download,
-  Heart,
-  ListEnd,
-  ListStart,
-  MoreHorizontal,
-  Music2,
-  Pause,
-  Play,
-  Plus,
-  Radio,
-  Trash2,
-  User,
-} from "lucide-react";
-import { fetchCollectionPage, fetchRadioQueue } from "../lib/engine";
+import React, { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Disc3, Link, ListEnd, ListStart, Radio, Trash2, User } from "lucide-react";
+import { fetchCollectionPage, fetchRadioQueue, resizeCover } from "../lib/engine";
+import { artistRoute } from "../lib/nav";
+import { player, usePlayer, type PlaySource } from "../lib/player";
 import { usePulse } from "../lib/store";
+import { notify } from "../lib/toast";
 import { formatClock, type Coll, type Track } from "../lib/types";
+import { AddedIcon, AddIcon, ClockIcon, DownloadedIcon, DownloadIcon, HeartIcon, LeftIcon, MoreIcon, NoteIcon, PauseIcon, PlayIcon, PlusIcon, RightIcon } from "./icons";
 
 /* ---------------- Artwork ---------------- */
 
+const seen = new Set<string>(); // pictures already shown once appear without fading in again
+
 export function Cover({
   src,
-  alt = "",
+  px = 300,
   round = false,
   icon,
   className = "",
   style,
 }: {
   src?: string | null;
-  alt?: string;
+  /** The size asked from YouTube; small covers load much faster as small files. */
+  px?: number;
   round?: boolean;
   icon?: React.ReactNode;
   className?: string;
   style?: React.CSSProperties;
 }) {
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const url = src ? resizeCover(src, px) : null;
+  const [failed, setFailed] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    setLoaded(false);
-    setFailed(false);
-    setAttempt(0);
-  }, [src]);
-  const onError = () => {
-    if (attempt >= 2) return setFailed(true);
-    window.setTimeout(() => setAttempt((a) => a + 1), 600 * (attempt + 1));
-  };
-  const url = src && attempt ? `${src}${src.includes("?") ? "&" : "?"}r=${attempt}` : src;
+  const shown = !!url && (loaded === url || seen.has(url));
   return (
     <div className={`cover ${round ? "round" : ""} ${className}`} style={style}>
-      {src && !failed ? (
+      {url && failed !== url ? (
         <img
-          key={attempt}
-          src={url ?? undefined}
-          alt={alt}
+          key={`${url}${attempt}`}
+          src={url}
+          alt=""
           draggable={false}
           loading="lazy"
-          className={loaded ? "loaded" : ""}
-          onLoad={() => setLoaded(true)}
-          onError={onError}
+          decoding="async"
+          className={shown ? "loaded" : ""}
+          onLoad={() => {
+            seen.add(url);
+            setLoaded(url);
+          }}
+          onError={() => (attempt < 2 ? window.setTimeout(() => setAttempt((a) => a + 1), 700 * (attempt + 1)) : setFailed(url))}
         />
       ) : (
-        <div className="cover-fallback">{icon ?? <Music2 size={28} />}</div>
+        <div className="cover-fallback">{icon ?? <NoteIcon size={24} />}</div>
       )}
     </div>
   );
 }
 
-export function LikedCover({ size = 48 }: { size?: number }) {
+export function LikedCover({ size }: { size?: number }) {
   return (
-    <div className="liked-cover" style={{ width: size, height: size }}>
-      <Heart size={Math.round(size * 0.38)} fill="currentColor" />
+    <div className="liked-cover" style={size ? { width: size, height: size } : undefined}>
+      <HeartIcon size={size ? Math.round(size * 0.42) : 20} />
     </div>
   );
 }
 
-export function Mosaic({ tracks, size = 48 }: { tracks: Track[]; size?: number }) {
+export function Mosaic({ tracks, px = 64 }: { tracks: Track[]; px?: number }) {
   const thumbs = Array.from(new Set(tracks.map((t) => t.thumbnail).filter(Boolean) as string[])).slice(0, 4);
-  if (thumbs.length < 4) return <Cover src={thumbs[0]} style={{ width: size, height: size }} />;
+  if (thumbs.length < 4) return <Cover src={thumbs[0]} px={px * 2} />;
   return (
-    <div className="mosaic" style={{ width: size, height: size }}>
+    <div className="mosaic">
       {thumbs.map((t) => (
-        <img key={t} src={t} alt="" draggable={false} />
+        <Cover key={t} src={t} px={px} />
       ))}
     </div>
   );
@@ -98,11 +84,13 @@ export function PlayCircle({
   onClick,
   size = 48,
   className = "",
+  label,
 }: {
   playing?: boolean;
   onClick: (e: React.MouseEvent) => void;
   size?: number;
   className?: string;
+  label?: string;
 }) {
   return (
     <button
@@ -112,25 +100,40 @@ export function PlayCircle({
         e.stopPropagation();
         onClick(e);
       }}
-      aria-label={playing ? "Pause" : "Play"}
+      aria-label={playing ? "Pause" : label ?? "Play"}
     >
-      {playing ? (
-        <Pause size={size * 0.4} fill="currentColor" strokeWidth={0} />
-      ) : (
-        <Play size={size * 0.4} fill="currentColor" strokeWidth={0} style={{ marginLeft: size * 0.05 }} />
-      )}
+      {playing ? <PauseIcon size={size * 0.46} /> : <PlayIcon size={size * 0.46} />}
     </button>
   );
 }
 
-export function Equalizer({ paused }: { paused?: boolean }) {
+export function Equalizer() {
   return (
-    <span className={`eq ${paused ? "paused" : ""}`} aria-hidden>
+    <span className="eq" aria-hidden>
       <i />
       <i />
       <i />
       <i />
     </span>
+  );
+}
+
+/** Save to Liked Songs: a plus that turns into a filled check. */
+export function LikeButton({ t, size = 16, className = "" }: { t: Track; size?: number; className?: string }) {
+  const { isLiked, toggleLike } = usePulse();
+  const liked = isLiked(t.id);
+  return (
+    <button
+      className={`icon-btn like ${liked ? "on" : ""} ${className}`}
+      data-tip={liked ? "Remove from Liked Songs" : "Add to Liked Songs"}
+      aria-label={liked ? "Remove from Liked Songs" : "Add to Liked Songs"}
+      onClick={(e) => {
+        e.stopPropagation();
+        toggleLike(t);
+      }}
+    >
+      {liked ? <AddedIcon size={size} /> : <AddIcon size={size} />}
+    </button>
   );
 }
 
@@ -141,24 +144,33 @@ export function Slider({
   onCommit,
   className = "",
   label,
+  step = max / 20,
 }: {
   value: number;
   max: number;
-  onChange?: (v: number) => void;
-  onCommit?: (v: number) => void;
+  onChange?: (v: number | null) => void;
+  onCommit: (v: number) => void;
   className?: string;
   label: string;
+  step?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<number | null>(null);
   const shown = drag ?? value;
-  const pct = max > 0 ? Math.max(0, Math.min(100, (shown / max) * 100)) : 0;
-
-  const valueAt = (clientX: number) => {
+  const part = max > 0 ? Math.max(0, Math.min(1, shown / max)) : 0;
+  const valueAt = (x: number) => {
     const r = ref.current!.getBoundingClientRect();
-    return Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * max;
+    return Math.max(0, Math.min(1, (x - r.left) / r.width)) * max;
   };
-
+  const move = (x: number) => {
+    const v = valueAt(x);
+    setDrag(v);
+    onChange?.(v);
+  };
+  const end = () => {
+    setDrag(null);
+    onChange?.(null);
+  };
   return (
     <div
       ref={ref}
@@ -166,37 +178,33 @@ export function Slider({
       role="slider"
       aria-label={label}
       aria-valuemin={0}
-      aria-valuemax={max}
-      aria-valuenow={Math.round(shown)}
+      aria-valuemax={Math.round(max * 100) / 100}
+      aria-valuenow={Math.round(shown * 100) / 100}
       tabIndex={0}
       onPointerDown={(e) => {
+        if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        const v = valueAt(e.clientX);
-        setDrag(v);
-        onChange?.(v);
+        move(e.clientX);
       }}
-      onPointerMove={(e) => {
-        if (drag === null) return;
-        const v = valueAt(e.clientX);
-        setDrag(v);
-        onChange?.(v);
-      }}
+      onPointerMove={(e) => drag !== null && move(e.clientX)}
       onPointerUp={(e) => {
         if (drag === null) return;
-        const v = valueAt(e.clientX);
-        setDrag(null);
-        onCommit?.(v);
+        onCommit(valueAt(e.clientX));
+        end();
       }}
+      onPointerCancel={end}
       onKeyDown={(e) => {
-        const step = max / 20;
-        if (e.key === "ArrowRight") onCommit?.(Math.min(max, value + step));
-        if (e.key === "ArrowLeft") onCommit?.(Math.max(0, value - step));
+        const d = e.key === "ArrowRight" || e.key === "ArrowUp" ? step : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -step : 0;
+        if (!d || e.ctrlKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onCommit(Math.max(0, Math.min(max, value + d)));
       }}
     >
       <div className="slider-track">
-        <div className="slider-fill" style={{ width: `${pct}%` }} />
+        <div className="slider-fill" style={{ transform: `translateX(${part * 100 - 100}%)` }} />
       </div>
-      <div className="slider-knob" style={{ left: `${pct}%` }} />
+      <div className="slider-knob" style={{ left: `${part * 100}%` }} />
     </div>
   );
 }
@@ -294,7 +302,7 @@ function MenuList({ x, y, items, onClose, nested }: MenuState & { onClose: () =>
           >
             {it.icon && <span className="menu-icon">{it.icon}</span>}
             <span className="menu-label">{it.label}</span>
-            {it.submenu && <ChevronRight size={15} className="menu-chev" />}
+            {it.submenu && <RightIcon size={12} className="menu-chev" />}
           </button>
         )
       )}
@@ -316,205 +324,301 @@ export function useTrackMenu() {
     const items: MenuItem[] = [
       {
         label: "Add to playlist",
-        icon: <Plus size={16} />,
+        icon: <PlusIcon size={16} />,
         submenu: [
           {
             label: "New playlist",
-            icon: <Plus size={16} />,
+            icon: <PlusIcon size={16} />,
             onClick: () => {
-              const pl = p.createPlaylist(`${t.title} mix`, t);
+              const pl = p.createPlaylist(t.title, t);
               p.setRoute({ kind: "playlist", id: pl.id });
             },
           },
           ...(p.playlists.length ? [{ label: "div", divider: true } as MenuItem] : []),
-          ...p.playlists.map((pl) => ({ label: pl.name, onClick: () => p.addToPlaylist(pl.id, t) })),
+          ...p.playlists.map((pl) => ({ label: pl.name, onClick: () => void p.addToPlaylist(pl.id, t) })),
         ],
       },
-      ...(opts.playlistId
-        ? [{ label: "Remove from this playlist", icon: <Trash2 size={16} />, onClick: () => p.removeFromPlaylist(opts.playlistId!, t.id) }]
-        : []),
+      ...(opts.playlistId ? [{ label: "Remove from this playlist", icon: <Trash2 size={16} />, onClick: () => p.removeFromPlaylist(opts.playlistId!, t.id) }] : []),
       {
-        label: liked ? "Remove from Liked Songs" : "Save to Liked Songs",
-        icon: <Heart size={16} fill={liked ? "currentColor" : "none"} />,
+        label: liked ? "Remove from your Liked Songs" : "Save to your Liked Songs",
+        icon: liked ? <AddedIcon size={16} className="accent" /> : <AddIcon size={16} />,
         onClick: () => p.toggleLike(t),
       },
-      { label: "Add to queue", icon: <ListEnd size={16} />, onClick: () => p.addToQueue(t) },
-      { label: "Play next", icon: <ListStart size={16} />, onClick: () => p.playNext(t) },
+      {
+        label: "Add to queue",
+        icon: <ListEnd size={16} />,
+        onClick: () => {
+          player.addToQueue(t);
+          notify("Added to queue");
+        },
+      },
+      {
+        label: "Play next",
+        icon: <ListStart size={16} />,
+        onClick: () => {
+          player.playNext(t);
+          notify("Playing next");
+        },
+      },
       { label: "divider", divider: true },
       {
         label: "Go to song radio",
         icon: <Radio size={16} />,
-        onClick: () => {
-          void fetchRadioQueue(t.id).then((radio) => p.playTrack(t, [t, ...radio.filter((r) => r.id !== t.id)]));
-        },
+        onClick: () =>
+          void fetchRadioQueue(t.id).then((radio) =>
+            player.play(t, [t, ...radio.filter((r) => r.id !== t.id)], { key: `radio:${t.id}`, title: `${t.title} Radio` })
+          ),
       },
-      ...(t.artistId
-        ? [{ label: "Go to artist", icon: <User size={16} />, onClick: () => p.setRoute({ kind: "collection", coll: { kind: "artist", id: t.artistId!, title: t.artist.split(",")[0] } }) }]
-        : []),
+      ...(t.artistId ? [{ label: "Go to artist", icon: <User size={16} />, onClick: () => p.setRoute(artistRoute(t.artistId!, t.artist.split(",")[0])) }] : []),
       ...(t.albumId
         ? [{ label: "Go to album", icon: <Disc3 size={16} />, onClick: () => p.setRoute({ kind: "collection", coll: { kind: "album", id: t.albumId!, title: t.album ?? "Album", thumbnail: t.thumbnail } }) }]
         : []),
       { label: "divider2", divider: true },
       downloaded
         ? { label: "Remove download", icon: <Trash2 size={16} />, onClick: () => void p.removeDownload(t.id) }
-        : { label: "Download", icon: <Download size={16} />, onClick: () => void p.downloadTrack(t) },
+        : { label: "Download", icon: <DownloadIcon size={16} />, onClick: () => void p.downloadMany([t]) },
+      {
+        label: "Copy link to song",
+        icon: <Link size={16} />,
+        onClick: () => void navigator.clipboard.writeText(`https://music.youtube.com/watch?v=${t.id}`).then(() => notify("Link copied to clipboard")),
+      },
     ];
     open(e, items);
   };
 }
 
-export function usePlayCollection() {
-  const { playTrack, notify } = usePulse();
-  return async (c: Coll) => {
-    try {
-      const page = await fetchCollectionPage(c.kind, c.id);
-      if (page.tracks[0]) playTrack(page.tracks[0], page.tracks);
-      else notify("Nothing to play here");
-    } catch {
-      notify("Couldn't load this right now");
-    }
+export const collSource = (c: Coll): PlaySource => ({ key: `collection:${c.kind}:${c.id}`, title: c.title, route: { kind: "collection", coll: c } });
+
+/** Plays a list, or pauses and resumes it when it is the one being played. */
+export function usePlaySource(source: PlaySource) {
+  const here = usePlayer((s) => s.source?.key === source.key && !!s.current);
+  const playing = usePlayer((s) => s.source?.key === source.key && s.playing);
+  const toggle = (load: Track[] | (() => Promise<Track[]>)) => {
+    if (here) return player.toggle();
+    if (Array.isArray(load)) return player.playList(load, source);
+    void load()
+      .then((t) => (t.length ? player.playList(t, source) : notify("There's nothing to play here")))
+      .catch(() => notify("Couldn't load this. Check your connection."));
   };
+  return { here, playing, toggle };
 }
 
 /* ---------------- Track table ---------------- */
 
+interface RowProps {
+  t: Track;
+  i: number;
+  current: boolean;
+  playing: boolean;
+  selected: boolean;
+  downloaded: boolean;
+  showAlbum: boolean;
+  showCover: boolean;
+  date?: string;
+  extra?: React.ReactNode;
+  act: React.RefObject<RowActions>;
+}
+interface RowActions {
+  play: (i: number) => void;
+  select: (i: number) => void;
+  menu: (e: React.MouseEvent, i: number) => void;
+  go: (t: Track, to: "artist" | "album") => void;
+}
+
+const TrackRow = memo(function TrackRow({ t, i, current, playing, selected, downloaded, showAlbum, showCover, date, extra, act }: RowProps) {
+  return (
+    <div
+      role="row"
+      className={`tt-row ${current ? "current" : ""} ${selected ? "selected" : ""}`}
+      tabIndex={-1}
+      onClick={() => act.current.select(i)}
+      onDoubleClick={() => act.current.play(i)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        act.current.select(i);
+        act.current.menu(e, i);
+      }}
+    >
+      <span className="tt-num">
+        {current && playing ? <Equalizer /> : <span className="tt-index">{i + 1}</span>}
+        <button
+          className="tt-play"
+          aria-label={current && playing ? "Pause" : `Play ${t.title}`}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (current) player.toggle();
+            else act.current.play(i);
+          }}
+        >
+          {current && playing ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
+        </button>
+      </span>
+      <span className="tt-main">
+        {showCover && <Cover src={t.thumbnail} px={96} className="tt-cover" />}
+        <span className="tt-text">
+          <span className="tt-title" dir="auto">
+            {t.title}
+          </span>
+          <span className="tt-artist">
+            {t.explicit && (
+              <span className="badge" title="Explicit">
+                E
+              </span>
+            )}
+            {t.video && <span className="badge">VIDEO</span>}
+            {downloaded && (
+              <span className="accent dl-mark" title="Downloaded">
+                <DownloadedIcon size={14} />
+              </span>
+            )}
+            {t.artistId ? (
+              <a
+                dir="auto"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  act.current.go(t, "artist");
+                }}
+              >
+                {t.artist}
+              </a>
+            ) : (
+              <span dir="auto">{t.artist}</span>
+            )}
+          </span>
+        </span>
+      </span>
+      {showAlbum && (
+        <span className="tt-album">
+          {t.album && t.albumId ? (
+            <a
+              dir="auto"
+              onClick={(e) => {
+                e.stopPropagation();
+                act.current.go(t, "album");
+              }}
+            >
+              {t.album}
+            </a>
+          ) : (
+            t.album ?? ""
+          )}
+        </span>
+      )}
+      {date !== undefined && <span className="tt-date">{date}</span>}
+      <span className="tt-end">
+        {extra}
+        <LikeButton t={t} />
+        <span className="tt-dur">{t.seconds > 0 ? formatClock(t.seconds) : ""}</span>
+        <button
+          className="icon-btn tt-more"
+          data-tip="More options"
+          aria-label={`More options for ${t.title}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            act.current.menu(e, i);
+          }}
+        >
+          <MoreIcon size={16} />
+        </button>
+      </span>
+    </div>
+  );
+});
+
+const day = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" });
+function when(at?: number): string {
+  if (!at) return "";
+  const mins = (Date.now() - at) / 60e3;
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${Math.floor(mins)} min ago`;
+  if (mins < 1440) return `${Math.floor(mins / 60)} hr ago`;
+  if (mins < 1440 * 7) return `${Math.floor(mins / 1440)} day${mins < 2880 ? "" : "s"} ago`;
+  return day.format(at);
+}
+
 export function TrackTable({
   tracks,
+  source,
   playlistId,
   showAlbum = true,
   showCover = true,
-  numbered = true,
+  head = true,
+  dates,
   extra,
 }: {
   tracks: Track[];
+  source: PlaySource;
   playlistId?: string;
   showAlbum?: boolean;
   showCover?: boolean;
-  numbered?: boolean;
-  extra?: (t: Track, i: number) => React.ReactNode;
+  head?: boolean;
+  dates?: Map<string, number>;
+  extra?: (t: Track) => React.ReactNode;
 }) {
-  const { currentTrack, isPlaying, playTrack, togglePlayPause, isLiked, toggleLike, setRoute, downloads } = usePulse();
+  const { setRoute, downloads } = usePulse();
+  const currentId = usePlayer((s) => s.current?.id);
+  const playing = usePlayer((s) => s.playing);
   const openMenu = useTrackMenu();
-  const [selected, setSelected] = useState<string | null>(null);
-  showAlbum = showAlbum && tracks.some((t) => t.album);
-  const cls = `track-table ${showAlbum ? "with-album" : ""}`;
-
+  const [selected, setSelected] = useState(-1);
+  const box = useRef<HTMLDivElement>(null);
+  const saved = new Set(downloads.map((d) => d.id));
+  const album = showAlbum && tracks.some((t) => t.album);
+  const act = useRef<RowActions>(null!);
+  act.current = {
+    play: (i) => (tracks[i].id === currentId ? player.toggle() : player.play(tracks[i], tracks, source)),
+    select: setSelected,
+    menu: (e, i) => openMenu(e, tracks[i], { playlistId }),
+    go: (t, to) =>
+      setRoute(
+        to === "artist" ? artistRoute(t.artistId!, t.artist.split(",")[0]) : { kind: "collection", coll: { kind: "album", id: t.albumId!, title: t.album!, thumbnail: t.thumbnail } }
+      ),
+  };
   return (
-    <div className={cls} role="grid">
-      <div className="tt-head" role="row">
-        <span className="tt-num">#</span>
-        <span>Title</span>
-        {showAlbum && <span>Album</span>}
-        <span />
-        <span className="tt-dur">
-          <Clock3 size={16} />
-        </span>
-        <span />
-      </div>
-      {tracks.map((t, i) => {
-        const current = currentTrack?.id === t.id;
-        const liked = isLiked(t.id);
-        const key = `${t.id}-${i}`;
-        return (
-          <div
-            key={key}
-            role="row"
-            className={`tt-row ${current ? "current" : ""} ${selected === key ? "selected" : ""}`}
-            onClick={() => setSelected(key)}
-            onDoubleClick={() => playTrack(t, tracks)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setSelected(key);
-              openMenu(e, t, { playlistId });
-            }}
-          >
-            <span className="tt-num">
-              {current && isPlaying ? <Equalizer /> : <span className="tt-index">{numbered ? i + 1 : "•"}</span>}
-              <button
-                className="tt-play"
-                aria-label={current && isPlaying ? "Pause" : `Play ${t.title}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (current) togglePlayPause();
-                  else playTrack(t, tracks);
-                }}
-              >
-                {current && isPlaying ? <Pause size={15} fill="currentColor" strokeWidth={0} /> : <Play size={15} fill="currentColor" strokeWidth={0} />}
-              </button>
+    <div
+      ref={box}
+      className={`track-table ${album ? "with-album" : ""} ${dates ? "with-date" : ""}`}
+      role="grid"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        const to = e.key === "ArrowDown" ? selected + 1 : e.key === "ArrowUp" ? selected - 1 : -1;
+        if (e.key === "Enter" && tracks[selected]) act.current.play(selected);
+        else if (to >= 0 && to < tracks.length) {
+          e.preventDefault();
+          setSelected(to);
+          box.current?.querySelectorAll(".tt-row")[to]?.scrollIntoView({ block: "nearest" });
+        }
+      }}
+    >
+      {head && (
+        <div className="tt-head" role="row">
+          <span className="tt-num">#</span>
+          <span>Title</span>
+          {album && <span>Album</span>}
+          {dates && <span>Date added</span>}
+          <span className="tt-end">
+            <span className="tt-dur">
+              <ClockIcon size={16} />
             </span>
-            <span className="tt-main">
-              {showCover && <Cover src={t.thumbnail} className="tt-cover" />}
-              <span className="tt-text">
-                <span className="tt-title" dir="auto">
-                  {t.title}
-                </span>
-                <span className="tt-artist" dir="auto">
-                  {t.video && <span className="badge">VIDEO</span>}
-                  {downloads.some((d) => d.id === t.id) && (
-                    <span className="dl-dot" title="Downloaded">
-                      <Download size={10} strokeWidth={3} />
-                    </span>
-                  )}
-                  {t.artistId ? (
-                    <a
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setRoute({ kind: "collection", coll: { kind: "artist", id: t.artistId!, title: t.artist.split(",")[0] } });
-                      }}
-                    >
-                      {t.artist}
-                    </a>
-                  ) : (
-                    t.artist
-                  )}
-                </span>
-              </span>
-            </span>
-            {showAlbum && (
-              <span className="tt-album" dir="auto">
-                {t.album && t.albumId ? (
-                  <a
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setRoute({ kind: "collection", coll: { kind: "album", id: t.albumId!, title: t.album!, thumbnail: t.thumbnail } });
-                    }}
-                  >
-                    {t.album}
-                  </a>
-                ) : (
-                  t.album ?? ""
-                )}
-              </span>
-            )}
-            <span className="tt-like">
-              {extra?.(t, i)}
-              <button
-                className={`icon-btn like ${liked ? "on" : ""}`}
-                aria-label={liked ? "Remove from Liked Songs" : "Save to Liked Songs"}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleLike(t);
-                }}
-              >
-                <Heart size={16} fill={liked ? "currentColor" : "none"} />
-              </button>
-            </span>
-            <span className="tt-dur">{t.seconds > 0 ? formatClock(t.seconds) : ""}</span>
-            <span className="tt-more">
-              <button
-                className="icon-btn"
-                aria-label={`More options for ${t.title}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openMenu(e, t, { playlistId });
-                }}
-              >
-                <MoreHorizontal size={18} />
-              </button>
-            </span>
-          </div>
-        );
-      })}
+          </span>
+        </div>
+      )}
+      {tracks.map((t, i) => (
+        <TrackRow
+          key={`${t.id}-${i}`}
+          t={t}
+          i={i}
+          current={t.id === currentId}
+          playing={playing}
+          selected={selected === i}
+          downloaded={saved.has(t.id)}
+          showAlbum={album}
+          showCover={showCover}
+          date={dates ? when(dates.get(t.id)) : undefined}
+          extra={extra?.(t)}
+          act={act}
+        />
+      ))}
     </div>
   );
 }
@@ -525,28 +629,28 @@ export function Card({
   title,
   subtitle,
   image,
+  art,
   round,
   onOpen,
   onPlay,
   playing,
-  icon,
   onContextMenu,
 }: {
   title: string;
   subtitle?: string | null;
   image?: string | null;
+  art?: React.ReactNode;
   round?: boolean;
   onOpen: () => void;
   onPlay?: () => void;
   playing?: boolean;
-  icon?: React.ReactNode;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   return (
     <div className="card" onClick={onOpen} onContextMenu={onContextMenu} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onOpen()}>
       <div className="card-art">
-        <Cover src={image} round={round} icon={icon} />
-        {onPlay && <PlayCircle className={`card-play ${playing ? "show" : ""}`} playing={playing} onClick={onPlay} />}
+        {art ?? <Cover src={image} round={round} px={360} />}
+        {onPlay && <PlayCircle className={`card-play ${playing ? "show" : ""}`} playing={playing} onClick={onPlay} label={`Play ${title}`} />}
       </div>
       <div className="card-title" dir="auto">
         {title}
@@ -560,11 +664,11 @@ export function Card({
   );
 }
 
-export function TrackCard({ t, list }: { t: Track; list: Track[] }) {
-  const { currentTrack, isPlaying, playTrack, togglePlayPause } = usePulse();
+export function TrackCard({ t, list, source }: { t: Track; list: Track[]; source: PlaySource }) {
+  const current = usePlayer((s) => s.current?.id === t.id);
+  const playing = usePlayer((s) => s.current?.id === t.id && s.playing);
   const openMenu = useTrackMenu();
-  const current = currentTrack?.id === t.id;
-  const play = () => (current ? togglePlayPause() : playTrack(t, list));
+  const play = () => (current ? player.toggle() : player.play(t, list, source));
   return (
     <Card
       title={t.title}
@@ -572,7 +676,7 @@ export function TrackCard({ t, list }: { t: Track; list: Track[] }) {
       image={t.thumbnail}
       onOpen={play}
       onPlay={play}
-      playing={current && isPlaying}
+      playing={playing}
       onContextMenu={(e) => {
         e.preventDefault();
         openMenu(e, t);
@@ -581,75 +685,69 @@ export function TrackCard({ t, list }: { t: Track; list: Track[] }) {
   );
 }
 
-export function CollCard({ c }: { c: Coll }) {
+export function CollCard({ c, hint }: { c: Coll; hint?: string }) {
   const { setRoute } = usePulse();
-  const playColl = usePlayCollection();
-  const kindLabel = c.kind === "artist" ? "Artist" : c.kind === "album" ? "Album" : "Playlist";
+  const { playing, toggle } = usePlaySource(collSource(c));
+  const label = c.kind === "artist" ? "Artist" : c.kind === "album" ? "Album" : "Playlist";
   return (
     <Card
       title={c.title}
-      subtitle={c.kind === "artist" ? "Artist" : c.subtitle ? c.subtitle : kindLabel}
+      subtitle={hint ?? (c.kind === "artist" ? "Artist" : c.subtitle || label)}
       image={c.thumbnail}
       round={c.kind === "artist"}
       onOpen={() => setRoute({ kind: "collection", coll: c })}
-      onPlay={() => void playColl(c)}
+      playing={playing}
+      onPlay={() => toggle(() => fetchCollectionPage(c.kind, c.id).then((p) => p.tracks))}
     />
   );
 }
 
-export function Shelf({
-  title,
-  subtitle,
-  children,
-  onShowAll,
-}: {
-  title: string;
-  subtitle?: string;
-  children: React.ReactNode;
-  onShowAll?: () => void;
-}) {
+export function Shelf({ title, kicker, children, onShowAll }: { title: string; kicker?: string; children: React.ReactNode; onShowAll?: () => void }) {
   const row = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
-  const update = () => {
+  const update = useCallback(() => {
     const el = row.current;
     if (!el) return;
-    setEdges({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 });
-  };
+    const left = el.scrollLeft > 4;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setEdges((e) => (e.left === left && e.right === right ? e : { left, right }));
+  }, []);
   useEffect(() => {
     update();
-    const el = row.current;
-    if (!el) return;
     const ro = new ResizeObserver(update);
-    ro.observe(el);
+    if (row.current) ro.observe(row.current);
     return () => ro.disconnect();
-  }, [children]);
-  const scroll = (dir: number) => row.current?.scrollBy({ left: dir * row.current.clientWidth * 0.8, behavior: "smooth" });
-
+  }, [update, React.Children.count(children)]);
+  const scroll = (dir: number) => row.current?.scrollBy({ left: dir * row.current.clientWidth * 0.85, behavior: "smooth" });
   return (
     <section className="shelf">
       <header className="shelf-head">
         <div>
-          {subtitle && <div className="shelf-kicker">{subtitle}</div>}
-          <h2 className="shelf-title" onClick={onShowAll} style={{ cursor: onShowAll ? "pointer" : "default" }}>
+          {kicker && <div className="shelf-kicker">{kicker}</div>}
+          <h2 className={`shelf-title ${onShowAll ? "link" : ""}`} onClick={onShowAll} dir="auto">
             {title}
           </h2>
         </div>
-        <div className="shelf-tools">
-          {onShowAll && (
-            <button className="show-all" onClick={onShowAll}>
-              Show all
-            </button>
-          )}
-          <button className="shelf-arrow" disabled={!edges.left} onClick={() => scroll(-1)} aria-label="Scroll left">
-            <ChevronLeft size={18} />
+        {onShowAll && (
+          <button className="show-all" onClick={onShowAll}>
+            Show all
           </button>
-          <button className="shelf-arrow" disabled={!edges.right} onClick={() => scroll(1)} aria-label="Scroll right">
-            <ChevronRight size={18} />
-          </button>
-        </div>
+        )}
       </header>
-      <div className="shelf-row" ref={row} onScroll={update}>
-        {children}
+      <div className="shelf-box">
+        {edges.left && (
+          <button className="shelf-arrow left" onClick={() => scroll(-1)} aria-label="Scroll left">
+            <LeftIcon size={16} />
+          </button>
+        )}
+        <div className={`shelf-row ${edges.left ? "fade-left" : ""} ${edges.right ? "fade-right" : ""}`} ref={row} onScroll={update}>
+          {children}
+        </div>
+        {edges.right && (
+          <button className="shelf-arrow right" onClick={() => scroll(1)} aria-label="Scroll right">
+            <RightIcon size={16} />
+          </button>
+        )}
       </div>
     </section>
   );
@@ -657,6 +755,18 @@ export function Shelf({
 
 export function CardGrid({ children }: { children: React.ReactNode }) {
   return <div className="card-grid">{children}</div>;
+}
+
+export function Chips<T extends string>({ options, value, onChange }: { options: Array<[T, string]>; value: T; onChange: (v: T) => void }) {
+  return (
+    <div className="chips" role="tablist">
+      {options.map(([k, label]) => (
+        <button key={k} role="tab" aria-selected={value === k} className={`chip ${value === k ? "active" : ""}`} onClick={() => onChange(k)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /* ---------------- Skeletons ---------------- */

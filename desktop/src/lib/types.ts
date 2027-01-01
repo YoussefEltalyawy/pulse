@@ -8,6 +8,7 @@ export interface Track {
   video?: boolean | null;
   artistId?: string | null;
   albumId?: string | null;
+  explicit?: boolean | null;
 }
 
 export interface Coll {
@@ -102,10 +103,12 @@ export interface DownloadEntry {
   id: string;
   path: string;
   bytes: number;
+  track?: Track;
 }
 
 export const ACCENT_CHOICES: Array<{ name: string; hex: string }> = [
   { name: "Pulse", hex: "#00c7d9" },
+  { name: "Green", hex: "#1ed760" },
   { name: "Deep Teal", hex: "#008994" },
   { name: "Ice", hex: "#80f2ff" },
   { name: "Periwinkle", hex: "#7c8cff" },
@@ -118,9 +121,9 @@ export const ACCENT_CHOICES: Array<{ name: string; hex: string }> = [
 export function formatClock(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const s = Math.floor(seconds);
-  const mins = Math.floor(s / 60);
-  const rem = s % 60;
-  return `${mins}:${rem.toString().padStart(2, "0")}`;
+  const two = (n: number) => n.toString().padStart(2, "0");
+  const h = Math.floor(s / 3600);
+  return h ? `${h}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
 }
 
 export function emptySyncDoc(): SyncDocument {
@@ -139,5 +142,5 @@ export function emptySyncDoc(): SyncDocument {
 export function formatTotal(seconds: number): string {
   const mins = Math.round(seconds / 60);
   if (mins < 60) return `${mins} min`;
-  return `${Math.floor(mins / 60)} hr ${mins % 60} min`;
+  return mins % 60 ? `${Math.floor(mins / 60)} hr ${mins % 60} min` : `${Math.floor(mins / 60)} hr`;
 }

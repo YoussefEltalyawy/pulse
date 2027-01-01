@@ -10,11 +10,15 @@ use std::time::Duration;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, State,
+    AppHandle, Manager, State,
 };
+use tauri_plugin_window_state::StateFlags;
 
 const MOBILE_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
-const STREAM_CHUNK: u64 = 2 * 1024 * 1024;
+/// The opening of a song arrives in a small piece so the first sound comes early; the rest in larger ones.
+const FIRST_CHUNK: u64 = 192 * 1024;
+const STREAM_CHUNK: u64 = 1024 * 1024;
+const DOWNLOAD_CHUNK: u64 = 1024 * 1024;
 
 struct AppState {
     http: reqwest::Client,
@@ -148,18 +152,16 @@ async fn download_track(
         .await
         .map_err(|e| e.to_string())?;
     let dest = state.downloads_dir.join(format!("{safe_id}.m4a"));
-    let resp = state
-        .http
-        .get(&url)
-        .header("User-Agent", MOBILE_UA)
-        .send()
+    let part = state.downloads_dir.join(format!("{safe_id}.part"));
+    let bytes = match fetch_whole(&state.http, &url).await {
+        Ok(b) => b,
+        Err(e) => return Err(format!("Download failed: {e}")),
+    };
+    // written beside the final name first, so a crash never leaves half a song behind
+    tokio::fs::write(&part, &bytes)
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("Download failed: HTTP {}", resp.status()));
-    }
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    tokio::fs::write(&dest, &bytes)
+    tokio::fs::rename(&part, &dest)
         .await
         .map_err(|e| e.to_string())?;
     Ok(DownloadEntry {
@@ -167,6 +169,50 @@ async fn download_track(
         path: dest.to_string_lossy().into_owned(),
         bytes: bytes.len() as u64,
     })
+}
+
+/// A whole song in pieces: YouTube slows down or cuts off one long request.
+async fn fetch_whole(http: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+    let mut all: Vec<u8> = Vec::new();
+    loop {
+        let start = all.len() as u64;
+        let range = format!("bytes={start}-{}", start + DOWNLOAD_CHUNK - 1);
+        let mut tries = 0;
+        let (total, body) = loop {
+            let got = async {
+                let resp = http
+                    .get(url)
+                    .header("User-Agent", MOBILE_UA)
+                    .header("Range", &range)
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if resp.status().as_u16() != 206 {
+                    return Err(format!("HTTP {}", resp.status()));
+                }
+                let total = total_size(resp.headers().get("content-range")).ok_or("unknown size")?;
+                let body = resp.bytes().await.map_err(|e| e.to_string())?;
+                Ok::<_, String>((total, body))
+            }
+            .await;
+            match got {
+                Ok(v) => break v,
+                Err(_) if tries < 2 => tries += 1,
+                Err(e) => return Err(e),
+            }
+        };
+        if body.is_empty() {
+            return Err("the connection closed early".into());
+        }
+        all.extend_from_slice(&body);
+        if all.len() as u64 >= total {
+            return Ok(all);
+        }
+    }
+}
+
+fn total_size(content_range: Option<&HeaderValue>) -> Option<u64> {
+    content_range?.to_str().ok()?.rsplit('/').next()?.parse().ok()
 }
 
 #[tauri::command]
@@ -214,9 +260,9 @@ fn upstream_range(range: Option<&str>) -> String {
             Some((start, end))
         });
     let (start, end) = parsed.unwrap_or((0, None));
-    let end = end
-        .unwrap_or(start + STREAM_CHUNK - 1)
-        .min(start + STREAM_CHUNK - 1);
+    let chunk = if start == 0 { FIRST_CHUNK } else { STREAM_CHUNK };
+    let last = start.saturating_add(chunk - 1);
+    let end = end.unwrap_or(last).min(last);
     format!("bytes={start}-{end}")
 }
 
@@ -282,6 +328,14 @@ async fn proxy_stream(
     }
 }
 
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let dirs = ProjectDirs::from("com", "youssef", "Pulse")
@@ -292,11 +346,15 @@ pub fn run() {
     // IPv4-first HTTP client (matches iOS V4Client behavior for YouTube Music streams)
     let http = reqwest::Client::builder()
         .local_address(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+        .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(25))
+        .pool_idle_timeout(Duration::from_secs(120))
+        .tcp_keepalive(Duration::from_secs(30))
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
 
+    let songs_dir = downloads_dir.clone();
     let app_state = AppState {
         http,
         data_dir,
@@ -304,6 +362,14 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        // Closing the window keeps the music playing in the tray, so opening Pulse again must bring that window back
+        // instead of starting a second copy.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+                .build(),
+        )
         .plugin(tauri_plugin_shell::init())
         .manage(app_state)
         .register_asynchronous_uri_scheme_protocol("pulsestream", |ctx, request, responder| {
@@ -328,7 +394,11 @@ pub fn run() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
+            // downloaded songs live outside the folders the app may read by default
+            app.asset_protocol_scope()
+                .allow_directory(&songs_dir, true)?;
+
             let show = MenuItem::with_id(app, "show", "Show Pulse", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Pulse", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
@@ -338,12 +408,7 @@ pub fn run() {
                 .menu(&menu)
                 .tooltip("Pulse")
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => {
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
-                    }
+                    "show" => show_main(app),
                     "quit" => {
                         app.exit(0);
                     }
@@ -356,10 +421,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        if let Some(w) = tray.app_handle().get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
+                        show_main(tray.app_handle());
                     }
                 })
                 .build(app)?;
@@ -368,4 +430,27 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running Pulse desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_opening_is_small_and_later_pieces_are_capped() {
+        assert_eq!(upstream_range(None), "bytes=0-196607");
+        assert_eq!(upstream_range(Some("bytes=0-")), "bytes=0-196607");
+        assert_eq!(upstream_range(Some("bytes=0-1")), "bytes=0-1");
+        assert_eq!(upstream_range(Some("bytes=196608-")), "bytes=196608-1245183");
+        assert_eq!(upstream_range(Some("bytes=500-900")), "bytes=500-900");
+        assert_eq!(upstream_range(Some("nonsense")), "bytes=0-196607");
+    }
+
+    #[test]
+    fn the_size_comes_from_the_content_range() {
+        let h = HeaderValue::from_static("bytes 0-1/3240937");
+        assert_eq!(total_size(Some(&h)), Some(3240937));
+        assert_eq!(total_size(Some(&HeaderValue::from_static("bytes 0-1/*"))), None);
+        assert_eq!(total_size(None), None);
+    }
 }

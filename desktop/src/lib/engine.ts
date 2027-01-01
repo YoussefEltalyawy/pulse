@@ -11,6 +11,7 @@ interface RawTrack {
   video?: boolean;
   duration?: string | null;
   thumbnail?: string | null;
+  explicit?: boolean;
 }
 
 interface RawColl {
@@ -23,7 +24,9 @@ interface RawColl {
 
 interface EngineModule {
   handle: (path: string) => Promise<unknown>;
-  resolveStream: (id: string, quality: string, fresh?: boolean) => Promise<{ url: string; bitrate?: number }>;
+  resolveStream: (id: string, quality: string, fresh?: number, quick?: boolean) => Promise<{ url: string; bitrate?: number }>;
+  warm: () => Promise<void>;
+  forgetStreams: () => Promise<void>;
   configure: (env: Record<string, unknown>) => void;
 }
 
@@ -102,6 +105,7 @@ export function parseRawTrack(r: RawTrack): Track | null {
     video: r.video ?? null,
     artistId: r.artistIds?.[0] ?? null,
     albumId: r.albumId ?? null,
+    ...(r.explicit ? { explicit: true } : {}),
   };
 }
 
@@ -133,11 +137,40 @@ export async function engineApi<T = unknown>(path: string): Promise<T> {
   return (await eng.handle(path)) as T;
 }
 
-export async function resolveTrackStream(videoId: string, quality: "high" | "low", fresh = false): Promise<string> {
+/** Opens the connection to YouTube Music ahead of the first click. */
+export async function warmEngine(): Promise<void> {
   const eng = await getEngine();
-  const res = await eng.resolveStream(videoId, quality, fresh);
+  await eng.warm();
+}
+
+/** `fresh`: 0 may reuse a known address, 1 gets a checked new one, 2 also starts a new session. */
+export async function resolveTrackStream(videoId: string, quality: "high" | "low", fresh = 0, quick = false): Promise<string> {
+  const eng = await getEngine();
+  const res = await eng.resolveStream(videoId, quality, fresh, quick);
   if (!res?.url) throw new Error("No stream URL returned");
   return res.url;
+}
+
+export interface SearchResults {
+  top: Coll | null;
+  songs: Track[];
+  artists: Coll[];
+  albums: Coll[];
+  playlists: Coll[];
+}
+
+/** Everything for one search in a single call, best match first. */
+export async function findAll(query: string): Promise<SearchResults> {
+  const res = await engineApi<{ top?: RawColl | null; songs?: RawTrack[]; artists?: RawColl[]; albums?: RawColl[]; playlists?: RawColl[] }>(
+    `/api/find?q=${encodeURIComponent(query.trim())}`
+  );
+  return {
+    top: res?.top ? toColl(res.top) : null,
+    songs: toTracks(res?.songs),
+    artists: toColls(res?.artists, "artist"),
+    albums: toColls(res?.albums, "album"),
+    playlists: toColls(res?.playlists, "playlist"),
+  };
 }
 
 export async function searchSongs(query: string, filter: "songs" | "videos" = "songs", limit = 30): Promise<Track[]> {
@@ -145,13 +178,16 @@ export async function searchSongs(query: string, filter: "songs" | "videos" = "s
   return toTracks(await engineApi(`/api/search?q=${q}&filter=${filter}&limit=${limit}`));
 }
 
-export async function searchArtists(query: string): Promise<Coll[]> {
-  return toColls(await engineApi(`/api/artists/search?q=${encodeURIComponent(query.trim())}`), "artist");
-}
-
-export async function searchPlaylists(query: string): Promise<Coll[]> {
-  const res = await engineApi<{ playlists?: RawColl[] }>(`/api/genre?q=${encodeURIComponent(query.trim())}`);
-  return toColls(res?.playlists, "playlist");
+/** Non-music parts of a music video, from SponsorBlock: [start, end] in seconds. */
+export async function fetchSkipSegments(videoId: string): Promise<Array<[number, number]>> {
+  const cats = encodeURIComponent(JSON.stringify(["music_offtopic", "intro", "outro", "selfpromo", "sponsor", "interaction"]));
+  try {
+    const r = await nativeHttpRequest({ url: `https://sponsor.ajay.app/api/skipSegments?videoID=${videoId}&categories=${cats}&actionTypes=%5B%22skip%22%5D` });
+    if (r.status !== 200) return [];
+    return (JSON.parse(r.data) as Array<{ segment: [number, number] }>).map((x) => x.segment).filter((x) => x?.length === 2);
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchLyrics(videoId: string, title: string, artist: string, seconds = 0): Promise<Lyrics | null> {
@@ -181,9 +217,27 @@ export interface CollectionPage {
   thumbnail?: string;
   tracks: Track[];
   albums: Coll[];
+  singles: Coll[];
+}
+
+const pages = new Map<string, { at: number; page: CollectionPage }>();
+
+/** A page seen in the last half hour, so going back to it is immediate. */
+export function peekCollection(kind: string, id: string): CollectionPage | null {
+  const hit = pages.get(`${kind}:${id}`);
+  return hit && Date.now() - hit.at < 1800_000 ? hit.page : null;
 }
 
 export async function fetchCollectionPage(kind: string, id: string): Promise<CollectionPage> {
+  const known = peekCollection(kind, id);
+  if (known) return known;
+  const page = await loadCollectionPage(kind, id);
+  pages.set(`${kind}:${id}`, { at: Date.now(), page });
+  if (pages.size > 60) pages.delete(pages.keys().next().value!);
+  return page;
+}
+
+async function loadCollectionPage(kind: string, id: string): Promise<CollectionPage> {
   const res = await engineApi<{
     kind?: string;
     title?: string;
@@ -192,6 +246,7 @@ export async function fetchCollectionPage(kind: string, id: string): Promise<Col
     thumbnail?: string;
     tracks?: RawTrack[];
     albums?: RawColl[];
+    singles?: RawColl[];
   }>(`/api/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`);
   return {
     kind: res.kind ?? kind,
@@ -201,7 +256,14 @@ export async function fetchCollectionPage(kind: string, id: string): Promise<Col
     thumbnail: res.thumbnail ? resizeCover(res.thumbnail, 640) : undefined,
     tracks: toTracks(res.tracks),
     albums: toColls(res.albums, "album"),
+    singles: toColls(res.singles, "album"),
   };
+}
+
+/** Every album, single and EP of an artist; the artist page itself only carries the first ten of each. */
+export async function fetchDiscography(artistId: string): Promise<{ albums: Coll[]; singles: Coll[] }> {
+  const res = await engineApi<{ albums?: RawColl[]; singles?: RawColl[] }>(`/api/discography/${encodeURIComponent(artistId)}`);
+  return { albums: toColls(res?.albums, "album"), singles: toColls(res?.singles, "album") };
 }
 
 export interface Mood {

@@ -1,9 +1,15 @@
-import React, { useMemo, useState } from "react";
-import { ArrowDownCircle, Clock, Library, Pin, Plus, Search, Volume2, X } from "lucide-react";
-import { usePulse, type NavRoute } from "../lib/store";
-import { Cover, LikedCover, Mosaic } from "./ui";
+import React, { useMemo, useRef, useState } from "react";
+import { ListMusic, Pencil, Trash2 } from "lucide-react";
+import { fetchCollectionPage } from "../lib/engine";
+import { routeKey, type NavRoute } from "../lib/nav";
+import { player, usePlayer } from "../lib/player";
+import { usePulse } from "../lib/store";
+import { notify } from "../lib/toast";
+import type { Track } from "../lib/types";
+import { ClockIcon, CloseIcon, DownloadedIcon, LibraryFilledIcon, LibraryIcon, PauseIcon, PinIcon, PlayIcon, PlusIcon, SearchIcon, SpeakerOnIcon } from "./icons";
+import { Cover, LikedCover, Mosaic, useMenu, type MenuItem } from "./ui";
 
-type Filter = "all" | "playlists" | "albums" | "artists";
+type Filter = "playlists" | "albums" | "artists" | "downloaded";
 
 interface Row {
   key: string;
@@ -12,167 +18,244 @@ interface Row {
   art: React.ReactNode;
   route: NavRoute;
   pinned?: boolean;
+  round?: boolean;
   kind: Filter;
+  load: () => Promise<Track[]>;
+  menu?: () => MenuItem[];
 }
 
-export function Sidebar() {
-  const { route, setRoute, playlists, likes, history, downloads, saved, createPlaylist, currentTrack, isPlaying } = usePulse();
-  const [filter, setFilter] = useState<Filter>("all");
+const songs = (n: number) => `${n} ${n === 1 ? "song" : "songs"}`;
+const MIN = 260;
+const MAX = 460;
+
+export function Sidebar({ width, setWidth }: { width: number; setWidth: (w: number) => void }) {
+  const p = usePulse();
+  const { route, setRoute, playlists, likes, history, downloads, saved, createPlaylist } = p;
+  const openMenu = useMenu();
+  const playingKey = usePlayer((s) => (s.playing ? s.source?.key : undefined));
+  const sourceKey = usePlayer((s) => s.source?.key);
+  const [filter, setFilter] = useState<Filter | null>(null);
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState("");
+  const narrow = width < MIN;
 
   const rows: Row[] = useMemo(() => {
     const list: Row[] = [
-      { key: "liked", title: "Liked Songs", sub: `Playlist • ${likes.length} ${likes.length === 1 ? "song" : "songs"}`, art: <LikedCover />, route: { kind: "liked" }, pinned: true, kind: "playlists" },
-      {
+      { key: "liked", title: "Liked Songs", sub: `Playlist • ${songs(likes.length)}`, art: <LikedCover />, route: { kind: "liked" }, pinned: true, kind: "playlists", load: async () => likes },
+    ];
+    if (history.length)
+      list.push({
         key: "history",
         title: "Recently Played",
-        sub: `${history.length} songs`,
+        sub: songs(history.length),
         art: (
-          <div className="tile-icon recent">
-            <Clock size={20} />
+          <div className="tile-icon">
+            <ClockIcon size={20} />
           </div>
         ),
         route: { kind: "history" },
+        pinned: true,
         kind: "playlists",
-      },
-    ];
-    if (downloads.length > 0) {
+        load: async () => history,
+      });
+    if (downloads.length)
       list.push({
         key: "downloads",
-        title: "Downloaded",
-        sub: `${downloads.length} offline songs`,
+        title: "Downloads",
+        sub: songs(downloads.length),
         art: (
-          <div className="tile-icon dl">
-            <ArrowDownCircle size={22} />
+          <div className="tile-icon">
+            <DownloadedIcon size={22} />
           </div>
         ),
         route: { kind: "downloads" },
-        kind: "playlists",
+        pinned: true,
+        kind: "downloaded",
+        load: async () => downloads.map((d) => d.track).filter((t): t is Track => !!t),
       });
-    }
-    for (const p of playlists) {
+    for (const pl of playlists)
       list.push({
-        key: `pl:${p.id}`,
-        title: p.name,
-        sub: `Playlist • ${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"}`,
-        art: <Mosaic tracks={p.tracks} />,
-        route: { kind: "playlist", id: p.id },
+        key: `playlist:${pl.id}`,
+        title: pl.name,
+        sub: `Playlist • ${songs(pl.tracks.length)}`,
+        art: <Mosaic tracks={pl.tracks} />,
+        route: { kind: "playlist", id: pl.id },
         kind: "playlists",
+        load: async () => pl.tracks,
+        menu: () => [
+          { label: "Add to queue", icon: <ListMusic size={16} />, onClick: () => (player.addToQueue(...pl.tracks), notify("Added to queue")) },
+          { label: "Rename", icon: <Pencil size={16} />, onClick: () => setRoute({ kind: "playlist", id: pl.id }) },
+          { label: "d", divider: true },
+          {
+            label: "Delete",
+            icon: <Trash2 size={16} />,
+            onClick: () => {
+              p.deletePlaylist(pl.id);
+              if (routeKey(route) === `playlist:${pl.id}`) setRoute({ kind: "home" });
+            },
+          },
+        ],
       });
-    }
     for (const c of saved) {
-      const kind: Filter = c.kind === "artist" ? "artists" : c.kind === "album" ? "albums" : "playlists";
       const label = c.kind === "artist" ? "Artist" : c.kind === "album" ? "Album" : "Playlist";
       list.push({
-        key: `c:${c.kind}:${c.id}`,
+        key: `collection:${c.kind}:${c.id}`,
         title: c.title,
         sub: c.kind === "artist" ? label : `${label}${c.subtitle ? ` • ${c.subtitle}` : ""}`,
-        art: <Cover src={c.thumbnail} round={c.kind === "artist"} />,
+        art: <Cover src={c.thumbnail} px={96} round={c.kind === "artist"} />,
         route: { kind: "collection", coll: c },
-        kind,
+        kind: c.kind === "artist" ? "artists" : c.kind === "album" ? "albums" : "playlists",
+        load: () => fetchCollectionPage(c.kind, c.id).then((x) => x.tracks),
+        menu: () => [{ label: c.kind === "artist" ? "Unfollow" : "Remove from Your Library", icon: <CloseIcon size={14} />, onClick: () => p.toggleSaved(c) }],
       });
     }
     return list;
-  }, [likes.length, history.length, downloads.length, playlists, saved]);
+  }, [likes, history, downloads, playlists, saved, route]);
 
-  const shown = rows.filter(
-    (r) => (filter === "all" || r.kind === filter) && (!query.trim() || r.title.toLowerCase().includes(query.trim().toLowerCase()))
+  const q = query.trim().toLowerCase();
+  const shown = rows.filter((r) => (!filter || r.kind === filter) && (!q || r.title.toLowerCase().includes(q)));
+  const here = routeKey(route);
+
+  const create = () => {
+    const pl = createPlaylist(`My Playlist #${playlists.length + 1}`);
+    setRoute({ kind: "playlist", id: pl.id });
+  };
+  const play = (r: Row) => {
+    if (sourceKey === r.key) return player.toggle();
+    void r
+      .load()
+      .then((t) => (t.length ? player.playList(t, { key: r.key, title: r.title, route: r.route }) : notify("There's nothing to play here")))
+      .catch(() => notify("Couldn't load this. Check your connection."));
+  };
+
+  // drag the edge to resize; far enough in, only the covers stay
+  const drag = useRef(false);
+  const edge = (
+    <div
+      className="resizer"
+      onPointerDown={(e) => {
+        drag.current = true;
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        if (!drag.current) return;
+        const w = e.clientX - 8;
+        setWidth(w < 180 ? 72 : Math.max(MIN, Math.min(MAX, w)));
+      }}
+      onPointerUp={() => (drag.current = false)}
+    />
   );
 
-  const isActive = (r: Row) => {
-    if (r.route.kind !== route.kind) return false;
-    if (r.route.kind === "playlist" && route.kind === "playlist") return r.route.id === route.id;
-    if (r.route.kind === "collection" && route.kind === "collection") return r.route.coll.id === route.coll.id;
-    return true;
-  };
-  const playingFrom = (r: Row) => isPlaying && currentTrack && r.route.kind === "liked" && likes.some((t) => t.id === currentTrack.id);
-
-  const submitNew = (e: React.FormEvent) => {
-    e.preventDefault();
-    const p = createPlaylist(newName || `My Playlist #${playlists.length + 1}`);
-    setNewName("");
-    setCreating(false);
-    setRoute({ kind: "playlist", id: p.id });
-  };
+  const filters: Array<[Filter, string]> = [
+    ["playlists", "Playlists"],
+    ["albums", "Albums"],
+    ["artists", "Artists"],
+  ];
 
   return (
-    <aside className="sidebar panel">
+    <aside className={`sidebar panel ${narrow ? "narrow" : ""}`}>
       <div className="lib-head">
-        <button className="lib-title" onClick={() => setFilter("all")}>
-          <Library size={24} />
+        <button className="lib-title" onClick={() => setWidth(narrow ? 320 : 72)} data-tip={narrow ? "Open Your Library" : "Collapse Your Library"} aria-label="Your Library">
+          {narrow ? <LibraryIcon size={24} /> : <LibraryFilledIcon size={24} />}
           <span>Your Library</span>
         </button>
-        <button className="create-btn" onClick={() => setCreating((v) => !v)} aria-label="Create playlist" title="Create playlist">
-          <Plus size={18} /> <span>Create</span>
+        <button className="create-btn" onClick={create} data-tip="Create a playlist" aria-label="Create a playlist">
+          <PlusIcon size={16} /> <span>Create</span>
         </button>
       </div>
-
-      {creating && (
-        <form className="create-form" onSubmit={submitNew}>
-          <input
-            autoFocus
-            placeholder={`My Playlist #${playlists.length + 1}`}
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setCreating(false)}
-          />
-          <button className="btn-accent sm">Create</button>
-        </form>
-      )}
-
-      <div className="chips">
-        {filter !== "all" && (
-          <button className="chip icon" onClick={() => setFilter("all")} aria-label="Clear filter">
-            <X size={14} />
-          </button>
-        )}
-        {(["playlists", "albums", "artists"] as Filter[])
-          .filter((f) => filter === "all" || filter === f)
-          .map((f) => (
-            <button key={f} className={`chip ${filter === f ? "active" : ""}`} onClick={() => setFilter(filter === f ? "all" : f)}>
-              {f[0].toUpperCase() + f.slice(1)}
-            </button>
-          ))}
-      </div>
-
-      <div className="lib-tools">
-        {searching ? (
-          <div className="lib-search">
-            <Search size={15} />
-            <input autoFocus placeholder="Search in Your Library" value={query} onChange={(e) => setQuery(e.target.value)} onBlur={() => !query && setSearching(false)} />
+      {!narrow && (
+        <>
+          <div className="chips lib-chips">
+            {filter && (
+              <button className="chip icon" onClick={() => setFilter(null)} aria-label="Clear filter">
+                <CloseIcon size={12} />
+              </button>
+            )}
+            {filters
+              .filter(([f]) => !filter || filter === f)
+              .map(([f, label]) => (
+                <button key={f} className={`chip ${filter === f ? "active" : ""}`} onClick={() => setFilter(filter === f ? null : f)}>
+                  {label}
+                </button>
+              ))}
           </div>
-        ) : (
-          <button className="icon-btn" onClick={() => setSearching(true)} aria-label="Search in Your Library">
-            <Search size={16} />
-          </button>
-        )}
-        <span className="lib-sort">Recents</span>
-      </div>
-
-      <div className="lib-list">
+          <div className="lib-tools">
+            <div className={`lib-search ${searching || query ? "open" : ""}`}>
+              <button className="icon-btn" onClick={() => setSearching(true)} data-tip="Search in Your Library" aria-label="Search in Your Library">
+                <SearchIcon size={16} />
+              </button>
+              {(searching || query) && (
+                <input autoFocus placeholder="Search in Your Library" value={query} onChange={(e) => setQuery(e.target.value)} onBlur={() => setSearching(false)} onKeyDown={(e) => e.key === "Escape" && (setQuery(""), setSearching(false))} />
+              )}
+            </div>
+            <span className="lib-sort">Recents</span>
+          </div>
+        </>
+      )}
+      <div className="lib-list scroll">
         {shown.map((r) => {
-          const active = isActive(r);
+          const on = sourceKey === r.key;
+          const live = playingKey === r.key;
           return (
-            <button key={r.key} className={`lib-row ${active ? "active" : ""}`} onClick={() => setRoute(r.route)}>
-              <span className="lib-art">{r.art}</span>
-              <span className="lib-text">
-                <span className={`lib-name ${playingFrom(r) ? "accent" : ""}`} dir="auto">
-                  {r.title}
-                </span>
-                <span className="lib-sub" dir="auto">
-                  {r.pinned && <Pin size={12} className="pin" fill="currentColor" />}
-                  {r.sub}
-                </span>
+            <div
+              key={r.key}
+              role="button"
+              tabIndex={0}
+              className={`lib-row ${here === r.key ? "active" : ""}`}
+              data-tip={narrow ? r.title : undefined}
+              data-tip-side="right"
+              onClick={() => setRoute(r.route)}
+              onDoubleClick={() => !on && play(r)}
+              onKeyDown={(e) => e.key === "Enter" && setRoute(r.route)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                openMenu(e, [{ label: live ? "Pause" : "Play", icon: live ? <PauseIcon size={16} /> : <PlayIcon size={16} />, onClick: () => play(r) }, ...(r.menu?.() ?? [])]);
+              }}
+            >
+              <span className="lib-art">
+                {r.art}
+                {!narrow && (
+                  <button
+                    className={`art-play ${r.kind === "artists" ? "round" : ""}`}
+                    aria-label={live ? "Pause" : `Play ${r.title}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      play(r);
+                    }}
+                  >
+                    {live ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
+                  </button>
+                )}
               </span>
-              {playingFrom(r) && <Volume2 size={16} className="accent" />}
-            </button>
+              {!narrow && (
+                <>
+                  <span className="lib-text">
+                    <span className={`lib-name ${on ? "accent" : ""}`} dir="auto">
+                      {r.title}
+                    </span>
+                    <span className="lib-sub">
+                      {r.pinned && <PinIcon size={12} className="accent" />}
+                      <span dir="auto">{r.sub}</span>
+                    </span>
+                  </span>
+                  {live && <SpeakerOnIcon size={16} className="accent" />}
+                </>
+              )}
+            </div>
           );
         })}
-        {shown.length === 0 && <div className="lib-empty">Nothing here yet.</div>}
+        {!shown.length && !narrow && <div className="lib-empty">{q ? `Couldn't find "${query.trim()}"` : "Nothing here yet."}</div>}
+        {!narrow && !playlists.length && !q && !filter && (
+          <div className="lib-card">
+            <strong>Create your first playlist</strong>
+            <span>It's easy, just press the button.</span>
+            <button className="btn-white sm" onClick={create}>
+              Create playlist
+            </button>
+          </div>
+        )}
       </div>
+      {edge}
     </aside>
   );
 }
