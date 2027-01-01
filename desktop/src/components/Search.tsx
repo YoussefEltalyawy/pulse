@@ -1,24 +1,15 @@
 import { useEffect, useState } from "react";
-import { Music2, Search as SearchIcon } from "lucide-react";
-import { fetchExplore, fetchMood, searchArtists, searchPlaylists, searchSongs, type Mood } from "../lib/engine";
+import { fetchCollectionPage, fetchExplore, fetchMood, findAll, searchSongs, type Mood, type SearchResults } from "../lib/engine";
+import { player, usePlayer, type PlaySource } from "../lib/player";
+import { rememberSearch } from "../lib/searches";
 import { usePulse } from "../lib/store";
-import type { Coll, Track } from "../lib/types";
-import { formatClock } from "../lib/types";
-import { Page, Hero, PageBody } from "./page";
-import { CardGrid, CollCard, Cover, EmptyState, Equalizer, PlayCircle, Shelf, SkeletonRows, SkeletonShelf, TrackTable, useTrackMenu } from "./ui";
+import { formatClock, type Coll, type Track } from "../lib/types";
+import { NoteIcon, PauseIcon, PlayIcon, SearchIcon } from "./icons";
+import { Hero, Page, PageBody } from "./page";
+import { CardGrid, Chips, CollCard, collSource, Cover, EmptyState, LikeButton, PlayCircle, Shelf, SkeletonRows, SkeletonShelf, TrackTable, usePlaySource, useTrackMenu } from "./ui";
 
-const TILE_COLORS = ["#dc148c", "#006450", "#8400e7", "#1e3264", "#e8115b", "#148a08", "#bc5900", "#477d95", "#e1118c", "#7358ff", "#ba5d07", "#503750", "#0d73ec", "#af2896", "#27856a", "#e91429", "#8d67ab", "#509bf5"];
+const TILE_COLORS = ["#dc148c", "#006450", "#8400e7", "#1e3264", "#e8115b", "#148a08", "#bc5900", "#477d95", "#7358ff", "#ba5d07", "#503750", "#0d73ec", "#af2896", "#27856a", "#e91429", "#8d67ab"];
 
-type Tab = "all" | "songs" | "artists" | "playlists" | "videos";
-
-interface Results {
-  songs: Track[];
-  videos: Track[];
-  artists: Coll[];
-  playlists: Coll[];
-}
-
-const resultCache = new Map<string, Results>();
 let moodsCache: Array<{ section: string; items: Mood[] }> | null = null;
 
 function BrowseAll() {
@@ -28,36 +19,36 @@ function BrowseAll() {
     if (moodsCache) return;
     void fetchExplore()
       .then((e) => {
-        moodsCache = e.moods;
+        if (e.moods.length) moodsCache = e.moods;
         setMoods(e.moods);
       })
       .catch(() => setMoods([]));
   }, []);
-
   return (
-    <div className="main-scroll">
-      <div className="browse">
-        <h1 className="page-h1">Browse all</h1>
+    <div className="main-scroll scroll">
+      <div className="page-pad">
         {!moods ? (
-          <div className="browse-grid">
-            {Array.from({ length: 18 }, (_, i) => (
-              <div key={i} className="sk browse-tile" />
-            ))}
-          </div>
+          <>
+            <h2 className="section-h2">Browse all</h2>
+            <div className="browse-grid">
+              {Array.from({ length: 16 }, (_, i) => (
+                <div key={i} className="sk browse-tile" />
+              ))}
+            </div>
+          </>
+        ) : !moods.length ? (
+          <EmptyState icon={<NoteIcon size={40} />} title="Couldn't load the categories" body="You can still search for any song, artist or album." />
         ) : (
           moods.map((sec, si) => (
             <section key={sec.section} style={{ marginBottom: 32 }}>
               <h2 className="section-h2">{sec.section}</h2>
               <div className="browse-grid">
                 {sec.items.map((m, i) => (
-                  <button
-                    key={m.params}
-                    className="browse-tile"
-                    style={{ backgroundColor: TILE_COLORS[(i + si * 5) % TILE_COLORS.length] }}
-                    onClick={() => setRoute({ kind: "mood", title: m.title, params: m.params })}
-                  >
+                  <button key={m.params} className="browse-tile" style={{ backgroundColor: TILE_COLORS[(i + si * 5) % TILE_COLORS.length] }} onClick={() => setRoute({ kind: "mood", title: m.title, params: m.params })}>
                     <span dir="auto">{m.title}</span>
-                    <Music2 className="browse-glyph" size={84} />
+                    <span className="browse-glyph">
+                      <NoteIcon size={44} />
+                    </span>
                   </button>
                 ))}
               </div>
@@ -69,220 +60,262 @@ function BrowseAll() {
   );
 }
 
-function TopResult({ t, list }: { t: Track; list: Track[] }) {
-  const { currentTrack, isPlaying, playTrack, togglePlayPause } = usePulse();
+function TopSong({ t, list, source }: { t: Track; list: Track[]; source: PlaySource }) {
+  const current = usePlayer((s) => s.current?.id === t.id);
+  const playing = usePlayer((s) => s.current?.id === t.id && s.playing);
   const openMenu = useTrackMenu();
-  const current = currentTrack?.id === t.id;
-  const play = () => (current ? togglePlayPause() : playTrack(t, list));
+  const play = () => (current ? player.toggle() : player.play(t, list, source));
   return (
     <div
       className="top-result"
+      role="button"
       onClick={play}
       onContextMenu={(e) => {
         e.preventDefault();
         openMenu(e, t);
       }}
     >
-      <Cover src={t.thumbnail} className="top-result-art" />
+      <Cover src={t.thumbnail} px={240} className="top-result-art" />
       <div className="top-result-title" dir="auto">
         {t.title}
       </div>
       <div className="top-result-sub" dir="auto">
-        <span className="kind-chip">{t.video ? "Video" : "Song"}</span> {t.artist}
+        {t.video ? "Video" : "Song"} • <strong>{t.artist}</strong>
       </div>
-      <PlayCircle size={48} className="top-result-play" playing={current && isPlaying} onClick={play} />
+      <PlayCircle size={48} className={`top-result-play ${playing ? "show" : ""}`} playing={playing} onClick={play} />
     </div>
   );
 }
 
-function CompactSongs({ tracks }: { tracks: Track[] }) {
-  const { currentTrack, isPlaying, playTrack } = usePulse();
+function TopColl({ c }: { c: Coll }) {
+  const { setRoute } = usePulse();
+  const { playing, toggle } = usePlaySource(collSource(c));
+  return (
+    <div className="top-result" role="button" onClick={() => setRoute({ kind: "collection", coll: c })}>
+      <Cover src={c.thumbnail} px={240} round={c.kind === "artist"} className="top-result-art" />
+      <div className="top-result-title" dir="auto">
+        {c.title}
+      </div>
+      <div className="top-result-sub" dir="auto">
+        {c.kind === "artist" ? "Artist" : c.subtitle || (c.kind === "album" ? "Album" : "Playlist")}
+      </div>
+      <PlayCircle size={48} className={`top-result-play ${playing ? "show" : ""}`} playing={playing} onClick={() => toggle(() => fetchCollectionPage(c.kind, c.id).then((p) => p.tracks))} />
+    </div>
+  );
+}
+
+function CompactSong({ t, list, source }: { t: Track; list: Track[]; source: PlaySource }) {
+  const current = usePlayer((s) => s.current?.id === t.id);
+  const playing = usePlayer((s) => s.current?.id === t.id && s.playing);
   const openMenu = useTrackMenu();
+  const play = () => (current ? player.toggle() : player.play(t, list, source));
   return (
-    <div className="compact-songs">
-      {tracks.map((t) => {
-        const current = currentTrack?.id === t.id;
-        return (
-          <div
-            key={t.id}
-            className={`compact-row ${current ? "current" : ""}`}
-            onDoubleClick={() => playTrack(t, tracks)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              openMenu(e, t);
-            }}
-          >
-            <button className="compact-art" onClick={() => playTrack(t, tracks)} aria-label={`Play ${t.title}`}>
-              <Cover src={t.thumbnail} />
-              <span className="compact-overlay">{current && isPlaying ? <Equalizer /> : <PlayGlyph />}</span>
-            </button>
-            <span className="compact-text">
-              <span className="tt-title" dir="auto">
-                {t.title}
-              </span>
-              <span className="tt-artist" dir="auto">
-                {t.artist}
-              </span>
-            </span>
-            <span className="tt-dur">{t.seconds ? formatClock(t.seconds) : ""}</span>
-          </div>
-        );
-      })}
+    <div
+      className={`compact-row ${current ? "current" : ""}`}
+      onDoubleClick={play}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openMenu(e, t);
+      }}
+    >
+      <span className="q-art">
+        <Cover src={t.thumbnail} px={96} />
+        <button className={`art-play ${playing ? "show" : ""}`} onClick={play} onDoubleClick={(e) => e.stopPropagation()} aria-label={playing ? "Pause" : `Play ${t.title}`}>
+          {playing ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
+        </button>
+      </span>
+      <span className="q-text">
+        <span className="q-title" dir="auto">
+          {t.title}
+        </span>
+        <span className="q-artist" dir="auto">
+          {t.explicit && <span className="badge">E</span>}
+          {t.artist}
+        </span>
+      </span>
+      <LikeButton t={t} />
+      <span className="tt-dur">{t.seconds ? formatClock(t.seconds) : ""}</span>
     </div>
   );
 }
 
-function PlayGlyph() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M3 1.7v12.6a.7.7 0 0 0 1.05.6l10.9-6.3a.7.7 0 0 0 0-1.2L4.05 1.1A.7.7 0 0 0 3 1.7z" />
-    </svg>
-  );
-}
+type Tab = "all" | "songs" | "artists" | "albums" | "playlists" | "videos";
+const results = new Map<string, SearchResults>();
+const videos = new Map<string, Track[]>();
 
-export function SearchView() {
-  const { searchQuery } = usePulse();
-  const [tab, setTab] = useState<Tab>("all");
-  const [results, setResults] = useState<Results | null>(null);
-  const [loading, setLoading] = useState(false);
-  const q = searchQuery.trim();
-
+/** Results while typing. The previous ones stay on screen until the new ones are in. */
+function useResults(q: string) {
+  const key = q.toLowerCase();
+  const [got, setGot] = useState<{ key: string; r: SearchResults } | null>(() => (results.has(key) ? { key, r: results.get(key)! } : null));
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!q) {
-      setResults(null);
-      return;
-    }
-    const key = q.toLowerCase();
-    const hit = resultCache.get(key);
-    if (hit) {
-      setResults(hit);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
+    setFailed(false);
+    if (!key) return;
+    const hit = results.get(key);
+    if (hit) return setGot({ key, r: hit });
     let alive = true;
     const timer = window.setTimeout(() => {
-      void Promise.allSettled([searchSongs(q, "songs"), searchArtists(q), searchPlaylists(q), searchSongs(q, "videos", 20)]).then(([s, a, pl, v]) => {
-        if (!alive) return;
-        const r: Results = {
-          songs: s.status === "fulfilled" ? s.value : [],
-          artists: a.status === "fulfilled" ? a.value : [],
-          playlists: pl.status === "fulfilled" ? pl.value : [],
-          videos: v.status === "fulfilled" ? v.value : [],
-        };
-        resultCache.set(key, r);
-        setResults(r);
-        setLoading(false);
-      });
-    }, 320);
+      findAll(q).then(
+        (r) => {
+          results.set(key, r);
+          if (results.size > 100) results.delete(results.keys().next().value!);
+          if (!alive) return;
+          setGot({ key, r });
+          player.prepare(r.songs.slice(0, 1));
+        },
+        () => alive && setFailed(true)
+      );
+    }, 220);
     return () => {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [q]);
+  }, [key, attempt]);
+  return { r: got?.r ?? null, stale: got?.key !== key, failed, retry: () => setAttempt((a) => a + 1) };
+}
 
-  if (!q) return <BrowseAll />;
+export function SearchView() {
+  const { searchQuery } = usePulse();
+  const q = searchQuery.trim();
+  return q ? <Results q={q} /> : <BrowseAll />;
+}
 
-  const tabs: Array<[Tab, string]> = [
-    ["all", "All"],
-    ["songs", "Songs"],
-    ["artists", "Artists"],
-    ["playlists", "Playlists"],
-    ["videos", "Videos"],
-  ];
+function Results({ q }: { q: string }) {
+  const [tab, setTab] = useState<Tab>("all");
+  const { r, stale, failed, retry } = useResults(q);
+  const [vids, setVids] = useState<Track[] | null>(null);
+  const source: PlaySource = { key: `search:${q.toLowerCase()}`, title: `"${q}"`, route: { kind: "search" } };
+
+  useEffect(() => {
+    if (tab !== "videos") return;
+    const key = q.toLowerCase();
+    if (videos.has(key)) return setVids(videos.get(key)!);
+    setVids(null);
+    let alive = true;
+    const timer = window.setTimeout(
+      () =>
+        void searchSongs(q, "videos", 30).then(
+          (v) => {
+            videos.set(key, v);
+            if (alive) setVids(v);
+          },
+          () => alive && setVids([])
+        ),
+      220
+    );
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [tab, q]);
+
+  const nothing = r && !r.songs.length && !r.artists.length && !r.albums.length && !r.playlists.length;
+  const songs = r?.songs ?? [];
+  const tabs: Array<[Tab, string]> = [["all", "All"], ["songs", "Songs"], ["artists", "Artists"], ["albums", "Albums"], ["playlists", "Playlists"], ["videos", "Videos"]];
 
   return (
-    <div className="main-scroll">
+    <div className="main-scroll scroll" onPointerDownCapture={() => !stale && r && rememberSearch(q)}>
       <div className="search-chips">
-        {tabs.map(([k, label]) => (
-          <button key={k} className={`chip ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>
-            {label}
-          </button>
-        ))}
+        <Chips options={tabs} value={tab} onChange={setTab} />
       </div>
-      <div className="search-body">
-        {loading || !results ? (
+      <div className={`search-body ${stale && r ? "stale" : ""}`}>
+        {failed ? (
+          <EmptyState
+            icon={<SearchIcon size={40} />}
+            title="The search didn't go through"
+            body="Check your internet connection and try again."
+            action={
+              <button className="btn-white" onClick={retry}>
+                Try again
+              </button>
+            }
+          />
+        ) : !r ? (
           <>
             <div className="search-top">
-              <div className="sk" style={{ height: 238, borderRadius: 8 }} />
+              <div className="sk" style={{ height: 268, borderRadius: 8 }} />
               <SkeletonRows count={4} />
             </div>
             <SkeletonShelf round />
           </>
-        ) : !results.songs.length && !results.artists.length && !results.playlists.length ? (
-          <EmptyState icon={<SearchIcon size={40} />} title={`No results found for "${q}"`} body="Check the spelling, or try fewer or different keywords." />
+        ) : tab === "videos" ? (
+          vids ? <TrackTable tracks={vids} source={{ ...source, key: `${source.key}:videos` }} /> : <SkeletonRows count={8} />
+        ) : nothing ? (
+          !stale && <EmptyState icon={<SearchIcon size={40} />} title={`No results found for "${q}"`} body="Check the spelling, or try fewer or different words." />
         ) : tab === "all" ? (
           <>
-            {results.songs.length > 0 && (
+            {songs.length > 0 && (
               <div className="search-top">
                 <section>
                   <h2 className="section-h2">Top result</h2>
-                  <TopResult t={results.songs[0]} list={results.songs} />
+                  {r.top ? <TopColl c={r.top} /> : <TopSong t={songs[0]} list={songs} source={source} />}
                 </section>
                 <section>
-                  <h2 className="section-h2">Songs</h2>
-                  <CompactSongs tracks={results.songs.slice(0, 4)} />
+                  <h2 className="section-h2 link" onClick={() => setTab("songs")}>
+                    Songs
+                  </h2>
+                  {songs.slice(0, 4).map((t) => (
+                    <CompactSong key={t.id} t={t} list={songs} source={source} />
+                  ))}
                 </section>
               </div>
             )}
-            {results.artists.length > 0 && (
-              <Shelf title="Artists" onShowAll={() => setTab("artists")}>
-                {results.artists.map((c) => (
-                  <CollCard key={c.id} c={c} />
-                ))}
-              </Shelf>
-            )}
-            {results.playlists.length > 0 && (
-              <Shelf title="Playlists" onShowAll={() => setTab("playlists")}>
-                {results.playlists.map((c) => (
-                  <CollCard key={c.id} c={c} />
-                ))}
-              </Shelf>
-            )}
-            {results.videos.length > 0 && (
-              <section style={{ marginTop: 16 }}>
-                <h2 className="section-h2">Videos</h2>
-                <CompactSongs tracks={results.videos.slice(0, 5)} />
-              </section>
+            {(["artists", "albums", "playlists"] as const).map(
+              (k) =>
+                r[k].length > 0 && (
+                  <Shelf key={k} title={k[0].toUpperCase() + k.slice(1)} onShowAll={() => setTab(k)}>
+                    {r[k].map((c) => (
+                      <CollCard key={c.id} c={c} />
+                    ))}
+                  </Shelf>
+                )
             )}
           </>
         ) : tab === "songs" ? (
-          <TrackTable tracks={results.songs} />
-        ) : tab === "videos" ? (
-          <TrackTable tracks={results.videos} showAlbum={false} />
-        ) : (
+          <TrackTable tracks={songs} source={source} />
+        ) : r[tab].length ? (
           <CardGrid>
-            {(tab === "artists" ? results.artists : results.playlists).map((c) => (
+            {r[tab].map((c) => (
               <CollCard key={c.id} c={c} />
             ))}
           </CardGrid>
+        ) : (
+          <p className="muted">No {tab} found.</p>
         )}
       </div>
     </div>
   );
 }
 
+const moodLists = new Map<string, Coll[]>();
+
 export function MoodView({ title, params }: { title: string; params: string }) {
-  const [items, setItems] = useState<Coll[] | null>(null);
-  const tint = TILE_COLORS[Math.abs([...params].reduce((a, c) => a + c.charCodeAt(0), 0)) % TILE_COLORS.length];
+  const [items, setItems] = useState<Coll[] | null>(moodLists.get(params) ?? null);
+  const tint = TILE_COLORS[[...params].reduce((a, c) => a + c.charCodeAt(0), 0) % TILE_COLORS.length];
   useEffect(() => {
-    setItems(null);
+    if (items) return;
     void fetchMood(params)
-      .then(setItems)
+      .then((l) => {
+        moodLists.set(params, l);
+        setItems(l);
+      })
       .catch(() => setItems([]));
   }, [params]);
   return (
     <Page tint={tint} title={title}>
-      <Hero tint={tint} label="Genre & mood" title={title} meta={items ? `${items.length} playlists` : "Loading…"} />
+      <Hero tint={tint} title={title} />
       <PageBody tint={tint}>
         {!items ? (
           <SkeletonShelf />
-        ) : (
+        ) : items.length ? (
           <CardGrid>
             {items.map((c) => (
               <CollCard key={c.id} c={c} />
             ))}
           </CardGrid>
+        ) : (
+          <EmptyState icon={<NoteIcon size={40} />} title="Nothing to show" body="Check your connection and open this page again." />
         )}
       </PageBody>
     </Page>

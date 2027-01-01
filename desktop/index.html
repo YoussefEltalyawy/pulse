@@ -5,8 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Pulse</title>
     <link rel="icon" type="image/png" href="/icon.png" />
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; }
+      #splash { position: fixed; inset: 0; display: grid; place-items: center; }
+      #splash img { width: 88px; height: 88px; }
+    </style>
   </head>
   <body>
+    <div id="splash"><img src="/icon.png" alt="" /></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

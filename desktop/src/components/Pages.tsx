@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Cloud, RefreshCw, Sparkles } from "lucide-react";
 import { fetchArtistMix, fetchGenre } from "../lib/engine";
+import { artistRoute } from "../lib/nav";
+import { player } from "../lib/player";
 import { usePulse } from "../lib/store";
+import { version } from "../../package.json";
 import { ACCENT_CHOICES, formatTotal, type Coll, type Track } from "../lib/types";
 import { Hero, Page, PageBody } from "./page";
-import { Card, CollCard, EmptyState, PlayCircle, Shelf, SkeletonRows, TrackTable } from "./ui";
+import { Card, Chips, CollCard, EmptyState, PlayCircle, Shelf, SkeletonRows, TrackTable, usePlaySource } from "./ui";
 
 const GENRES = ["Pop", "Hip-Hop", "Arabic", "Rock", "R&B", "Chill", "Workout", "Focus", "Indie", "Electronic", "Jazz", "Classical", "Afrobeats", "K-Pop", "Latin", "Sleep"];
 const genreCache = new Map<string, { songs: Track[]; playlists: Coll[] }>();
 
 export function MixView() {
-  const { likes, history, playTrack, currentTrack, isPlaying } = usePulse();
+  const { likes, history } = usePulse();
   const [genre, setGenre] = useState<string>("Pop");
   const [data, setData] = useState<{ songs: Track[]; playlists: Coll[] } | null>(genreCache.get("Pop") ?? null);
-  const [mixLoading, setMixLoading] = useState(false);
   const tint = "#0f5662";
 
   const artistIds = useMemo(() => {
@@ -44,16 +46,9 @@ export function MixView() {
     };
   }, [genre]);
 
-  const playMine = async () => {
-    setMixLoading(true);
-    try {
-      const t = artistIds.length ? await fetchArtistMix(artistIds) : likes;
-      if (t[0]) playTrack(t[0], t);
-    } finally {
-      setMixLoading(false);
-    }
-  };
-  const genrePlaying = !!data && !!currentTrack && isPlaying && data.songs.some((s) => s.id === currentTrack.id);
+  const mine = usePlaySource({ key: "pulse-mix", title: "Pulse Mix", route: { kind: "mix" } });
+  const genreSource = { key: `genre:${genre}`, title: `${genre} mix`, route: { kind: "mix" } as const };
+  const ofGenre = usePlaySource(genreSource);
 
   return (
     <Page tint={tint} title="Mix">
@@ -65,24 +60,20 @@ export function MixView() {
             <h2 className="mix-feature-title">Pulse Mix</h2>
             <p className="muted">{artistIds.length ? "Built from the artists you like and play most." : "Like a few songs and your mix gets personal."}</p>
           </div>
-          <PlayCircle size={56} onClick={() => void playMine()} playing={mixLoading} />
+          <PlayCircle size={56} onClick={() => mine.toggle(() => (artistIds.length ? fetchArtistMix(artistIds) : Promise.resolve(likes)))} playing={mine.playing} />
         </div>
 
-        <div className="chips wrap" style={{ margin: "28px 0 20px" }}>
-          {GENRES.map((g) => (
-            <button key={g} className={`chip ${genre === g ? "active" : ""}`} onClick={() => setGenre(g)}>
-              {g}
-            </button>
-          ))}
+        <div className="wrap-chips">
+          <Chips options={GENRES.map((g) => [g, g])} value={genre} onChange={setGenre} />
         </div>
 
         <div className="mix-genre-head">
-          <PlayCircle size={48} playing={genrePlaying} onClick={() => data?.songs[0] && playTrack(data.songs[0], data.songs)} />
+          <PlayCircle size={48} playing={ofGenre.playing} onClick={() => data?.songs.length && ofGenre.toggle(data.songs)} />
           <h2 className="section-h2" style={{ margin: 0 }}>
             {genre} mix
           </h2>
         </div>
-        {!data ? <SkeletonRows count={8} /> : <TrackTable tracks={data.songs.slice(0, 15)} />}
+        {!data ? <SkeletonRows count={8} /> : <TrackTable tracks={data.songs.slice(0, 25)} source={genreSource} />}
         {data && data.playlists.length > 0 && (
           <Shelf title={`${genre} playlists`}>
             {data.playlists.map((c) => (
@@ -96,7 +87,7 @@ export function MixView() {
 }
 
 export function StatsView() {
-  const { plays, likes, history, playlists, playTrack, prefs } = usePulse();
+  const { plays, likes, history, playlists, prefs } = usePulse();
   const tint = "#3b2a66";
   const known = useMemo(() => {
     const m = new Map<string, Track>();
@@ -134,6 +125,7 @@ export function StatsView() {
   }, [plays, known]);
   const countFor = new Map(topSongs.map((s) => [s.t.id, s.count]));
   const { setRoute } = usePulse();
+  const topSource = { key: "top-songs", title: "Your top songs", route: { kind: "stats" } as const };
 
   return (
     <Page tint={tint} title="Your stats">
@@ -156,7 +148,7 @@ export function StatsView() {
           <EmptyState icon={<Sparkles size={40} />} title="No listening yet" body="Play music on your iPhone or PC and your stats show up here." />
         ) : (
           <>
-            <Shelf title="Top artists" subtitle="All time">
+            <Shelf title="Top artists">
               {topArtists.map((a) => (
                 <Card
                   key={a.name}
@@ -164,7 +156,7 @@ export function StatsView() {
                   subtitle={`${a.count} plays`}
                   image={a.thumb}
                   round
-                  onOpen={() => a.id && setRoute({ kind: "collection", coll: { kind: "artist", id: a.id, title: a.name } })}
+                  onOpen={() => a.id && setRoute(artistRoute(a.id, a.name))}
                 />
               ))}
             </Shelf>
@@ -173,9 +165,10 @@ export function StatsView() {
             </h2>
             <TrackTable
               tracks={topSongs.map((s) => s.t)}
+              source={topSource}
               extra={(t) => <span className="play-count">{countFor.get(t.id)} plays</span>}
             />
-            <button className="see-more" onClick={() => topSongs[0] && playTrack(topSongs[0].t, topSongs.map((s) => s.t))}>
+            <button className="see-more" onClick={() => player.playList(topSongs.map((s) => s.t), topSource)}>
               Play your top songs
             </button>
           </>
@@ -206,11 +199,11 @@ function Row({ title, desc, children }: { title: string; desc?: string; children
 }
 
 export function SettingsView() {
-  const { prefs, updatePrefs, session, setAccountModalOpen, clearHistory, downloads, syncNow, syncStatus } = usePulse();
+  const { prefs, updatePrefs, session, setAccountModalOpen, clearHistory, downloads, syncNow, syncStatus, syncError } = usePulse();
   const totalBytes = downloads.reduce((s, d) => s + d.bytes, 0);
 
   return (
-    <div className="main-scroll">
+    <div className="main-scroll scroll">
       <div className="settings">
         <h1 className="page-h1">Settings</h1>
 
@@ -224,6 +217,7 @@ export function SettingsView() {
                 {session ? (
                   <>
                     <Cloud size={13} style={{ verticalAlign: -2 }} /> {session.user.email} · {syncStatus === "syncing" ? "Syncing…" : session.lastSyncedAt ? `Synced ${new Date(session.lastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Waiting to sync"}
+                    {syncError && <div>{syncError}</div>}
                   </>
                 ) : (
                   "Sign in to keep likes, playlists and stats in sync with your iPhone."
@@ -292,14 +286,14 @@ export function SettingsView() {
           <Row title="Offline downloads" desc={`${downloads.length} songs · ${(totalBytes / (1024 * 1024)).toFixed(1)} MB on this PC`}>
             <span />
           </Row>
-          <Row title="Listening history" desc="Clears Recently Played on all your devices.">
+          <Row title="Listening history" desc="Clears Recently Played on this PC and on your other PCs.">
             <button className="btn-outline" onClick={clearHistory}>
               Clear
             </button>
           </Row>
         </section>
 
-        <p className="set-foot">Pulse for Windows · v2.10.0</p>
+        <p className="set-foot">Pulse for Windows · v{version}</p>
       </div>
     </div>
   );

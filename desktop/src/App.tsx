@@ -1,53 +1,90 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccountModal } from "./components/AccountModal";
-import { CollectionView, LibraryDetailView } from "./components/Collection";
+import { CollectionView, DiscographyView, LibraryDetailView } from "./components/Collection";
 import { HomeView } from "./components/Home";
+import { LyricsView } from "./components/LyricsView";
 import { MixView, SettingsView, StatsView } from "./components/Pages";
 import { PlayerBar } from "./components/PlayerBar";
 import { RightPanel } from "./components/RightPanel";
 import { MoodView, SearchView } from "./components/Search";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
-import { MenuProvider } from "./components/ui";
+import { MenuProvider, Tooltips } from "./components/ui";
+import { routeKey } from "./lib/nav";
+import { usePlayer } from "./lib/player";
 import { PulseProvider, usePulse } from "./lib/store";
+import { useToast } from "./lib/toast";
+
+const scrolls = new Map<string, number>();
 
 function Main() {
   const { route } = usePulse();
-  const key = JSON.stringify(route);
+  const key = routeKey(route);
+  const box = useRef<HTMLElement>(null);
+
+  // going back lands where the page was left
+  useLayoutEffect(() => {
+    const top = scrolls.get(key) ?? 0;
+    const el = box.current?.querySelector(".main-scroll");
+    if (!el) return;
+    if (top) el.scrollTop = top;
+    const save = () => scrolls.set(key, el.scrollTop);
+    el.addEventListener("scroll", save, { passive: true });
+    return () => el.removeEventListener("scroll", save);
+  }, [key]);
+
   return (
-    <main className="main panel" key={key}>
+    <main className="main panel" key={key} ref={box}>
       {route.kind === "home" && <HomeView />}
       {route.kind === "search" && <SearchView />}
       {route.kind === "mix" && <MixView />}
       {route.kind === "stats" && <StatsView />}
       {route.kind === "settings" && <SettingsView />}
-      {route.kind === "liked" && <LibraryDetailView kind="liked" />}
-      {route.kind === "history" && <LibraryDetailView kind="history" />}
-      {route.kind === "saved" && <LibraryDetailView kind="saved" />}
-      {route.kind === "downloads" && <LibraryDetailView kind="downloads" />}
+      {route.kind === "lyrics" && <LyricsView />}
+      {(route.kind === "liked" || route.kind === "history" || route.kind === "downloads") && <LibraryDetailView kind={route.kind} />}
       {route.kind === "playlist" && <LibraryDetailView kind="playlist" playlistId={route.id} />}
       {route.kind === "collection" && <CollectionView coll={route.coll} />}
+      {route.kind === "discography" && <DiscographyView coll={route.coll} />}
       {route.kind === "mood" && <MoodView title={route.title} params={route.params} />}
     </main>
   );
 }
 
+function Toast() {
+  const toast = useToast();
+  return toast ? (
+    <div className="toast" key={toast.id} role="status">
+      {toast.text}
+    </div>
+  ) : null;
+}
+
+/** The window's name is the song, as in the taskbar. */
+function Title() {
+  const text = usePlayer((s) => (s.current && s.playing ? `${s.current.title} · ${s.current.artist}` : "Pulse"));
+  useEffect(() => {
+    document.title = text;
+  }, [text]);
+  return null;
+}
+
 function Shell() {
-  const { rightPanel, toast } = usePulse();
+  const [side, setSide] = useState(() => Number(localStorage.getItem("pulse_sidebar")) || 300);
+  useEffect(() => localStorage.setItem("pulse_sidebar", String(side)), [side]);
+  useEffect(() => document.getElementById("splash")?.remove(), []);
   return (
-    <div className={`app ${rightPanel !== "none" ? "has-right" : ""}`} onContextMenu={(e) => e.preventDefault()}>
+    <div className="app" style={{ "--side": `${side}px` } as React.CSSProperties} onContextMenu={(e) => e.preventDefault()}>
       <TopBar />
       <div className="body">
-        <Sidebar />
+        <Sidebar width={side} setWidth={setSide} />
         <Main />
         <RightPanel />
       </div>
       <PlayerBar />
       <AccountModal />
-      {toast && (
-        <div className="toast" key={toast}>
-          {toast}
-        </div>
-      )}
+      <Toast />
+      <Tooltips />
+      <Title />
     </div>
   );
 }

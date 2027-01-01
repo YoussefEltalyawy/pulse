@@ -19,14 +19,16 @@ export function Page({
   const [y, setY] = useState(0);
   const barOpacity = Math.max(0, Math.min(1, (y - 120) / 120));
   const contentOn = y > 260;
+  // past this point the bar no longer changes, so scrolling on costs nothing
+  const scrolled = (top: number) => setY(Math.min(300, Math.round(top / 6) * 6));
   return (
-    <div className={`main-scroll ${className}`} onScroll={(e) => setY(e.currentTarget.scrollTop)}>
+    <div className={`main-scroll scroll ${className}`} onScroll={(e) => scrolled(e.currentTarget.scrollTop)}>
       <div
         className="sticky-bar"
         style={{ backgroundColor: `color-mix(in srgb, ${tint} 62%, #000)`, opacity: barOpacity, pointerEvents: barOpacity > 0.5 ? "auto" : "none" }}
       >
         <div className={`sticky-content ${contentOn ? "on" : ""}`}>
-          {onPlay && <PlayCircle size={44} playing={playing} onClick={onPlay} />}
+          {onPlay && <PlayCircle size={48} playing={playing} onClick={onPlay} />}
           {title && (
             <span className="sticky-title" dir="auto">
               {title}
@@ -55,10 +57,13 @@ export function Hero({
   meta,
   onTitleClick,
   backdrop,
+  edit,
 }: {
   tint: string;
   art?: React.ReactNode;
-  label: string;
+  label?: string;
+  /** Shown in place of the title, e.g. while renaming. */
+  edit?: React.ReactNode;
   title: string;
   meta?: React.ReactNode;
   onTitleClick?: () => void;
@@ -70,10 +75,12 @@ export function Hero({
       <div className="hero-shade" />
       {art && <div className="hero-art">{art}</div>}
       <div className="hero-text">
-        <span className="hero-label">{label}</span>
-        <h1 className="hero-title" style={{ fontSize: titleSize(title), cursor: onTitleClick ? "pointer" : undefined }} onClick={onTitleClick} dir="auto">
-          {title}
-        </h1>
+        {label && <span className="hero-label">{label}</span>}
+        {edit || (
+          <h1 className={`hero-title ${onTitleClick ? "link" : ""}`} style={{ fontSize: titleSize(title) }} onClick={onTitleClick} dir="auto">
+            {title}
+          </h1>
+        )}
         {meta && <div className="hero-meta">{meta}</div>}
       </div>
     </header>

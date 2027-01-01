@@ -242,12 +242,13 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener("pointerdown", close);
     window.addEventListener("keydown", onKey);
     window.addEventListener("resize", close);
-    window.addEventListener("wheel", close, { passive: true });
+    const onWheel = (e: WheelEvent) => !(e.target as HTMLElement)?.closest?.(".menu") && close();
+    window.addEventListener("wheel", onWheel, { passive: true });
     return () => {
       window.removeEventListener("pointerdown", close);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", close);
-      window.removeEventListener("wheel", close);
+      window.removeEventListener("wheel", onWheel);
     };
   }, [menu]);
 
@@ -702,7 +703,7 @@ export function CollCard({ c, hint }: { c: Coll; hint?: string }) {
   );
 }
 
-export function Shelf({ title, kicker, children, onShowAll }: { title: string; kicker?: string; children: React.ReactNode; onShowAll?: () => void }) {
+export function Shelf({ title, kicker, children, onShowAll, head }: { title: string; kicker?: string; children: React.ReactNode; onShowAll?: () => void; head?: React.ReactNode }) {
   const row = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
   const update = useCallback(() => {
@@ -734,6 +735,7 @@ export function Shelf({ title, kicker, children, onShowAll }: { title: string; k
           </button>
         )}
       </header>
+      {head && <div className="shelf-sub">{head}</div>}
       <div className="shelf-box">
         {edges.left && (
           <button className="shelf-arrow left" onClick={() => scroll(-1)} aria-label="Scroll left">
@@ -818,3 +820,54 @@ export function EmptyState({ icon, title, body, action }: { icon: React.ReactNod
   );
 }
 
+
+/** One tooltip for the whole window: any element with data-tip gets it after a short hover. */
+export function Tooltips() {
+  const [tip, setTip] = useState<{ text: string; x: number; y: number; side: string } | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let timer = 0;
+    let on: Element | null = null;
+    const hide = () => {
+      window.clearTimeout(timer);
+      on = null;
+      setTip(null);
+    };
+    const over = (e: PointerEvent) => {
+      const el = (e.target as Element)?.closest?.("[data-tip]") ?? null;
+      if (el === on) return;
+      hide();
+      on = el;
+      if (!el) return;
+      timer = window.setTimeout(() => {
+        const text = el.getAttribute("data-tip");
+        const r = el.getBoundingClientRect();
+        if (!text || !el.isConnected) return;
+        const side = el.getAttribute("data-tip-side") ?? (r.top > 90 ? "top" : "bottom");
+        setTip({ text, side, x: side === "right" ? r.right + 10 : r.left + r.width / 2, y: side === "right" ? r.top + r.height / 2 : side === "top" ? r.top - 8 : r.bottom + 8 });
+      }, 450);
+    };
+    window.addEventListener("pointerover", over);
+    window.addEventListener("pointerdown", hide);
+    window.addEventListener("wheel", hide, { passive: true });
+    window.addEventListener("blur", hide);
+    return () => {
+      hide();
+      window.removeEventListener("pointerover", over);
+      window.removeEventListener("pointerdown", hide);
+      window.removeEventListener("wheel", hide);
+      window.removeEventListener("blur", hide);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !tip || tip.side === "right") return;
+    const half = el.offsetWidth / 2;
+    el.style.left = `${Math.max(half + 8, Math.min(window.innerWidth - half - 8, tip.x))}px`;
+  }, [tip]);
+  return tip ? (
+    <div ref={ref} className={`tooltip ${tip.side}`} style={{ left: tip.x, top: tip.y }}>
+      {tip.text}
+    </div>
+  ) : null;
+}

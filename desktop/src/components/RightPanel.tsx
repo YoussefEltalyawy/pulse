@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useRef } from "react";
-import { Heart, MoreHorizontal, Music2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { fetchCollectionPage, peekCollection, type CollectionPage } from "../lib/engine";
+import { useLyrics } from "../lib/lyrics";
+import { artistRoute } from "../lib/nav";
+import { player, usePlayer } from "../lib/player";
 import { usePulse } from "../lib/store";
 import type { Track } from "../lib/types";
 import { useArtworkColor } from "../lib/useArtworkColor";
-import { Cover, Equalizer, useTrackMenu } from "./ui";
+import { CloseIcon, MoreIcon, NoteIcon, PauseIcon, PlayIcon } from "./icons";
+import { Chips, Cover, LikeButton, useTrackMenu } from "./ui";
 
 function QueueRow({ t, onPlay, current, onRemove }: { t: Track; onPlay: () => void; current?: boolean; onRemove?: () => void }) {
   const openMenu = useTrackMenu();
-  const { isPlaying } = usePulse();
+  const playing = usePlayer((s) => !!current && s.playing);
   return (
     <div
       className={`q-row ${current ? "current" : ""}`}
@@ -17,14 +21,12 @@ function QueueRow({ t, onPlay, current, onRemove }: { t: Track; onPlay: () => vo
         openMenu(e, t);
       }}
     >
-      <button className="q-art" onClick={onPlay} aria-label={`Play ${t.title}`}>
-        <Cover src={t.thumbnail} />
-        {current && isPlaying && (
-          <span className="q-eq">
-            <Equalizer />
-          </span>
-        )}
-      </button>
+      <span className="q-art">
+        <Cover src={t.thumbnail} px={96} />
+        <button className="art-play" onClick={onPlay} onDoubleClick={(e) => e.stopPropagation()} aria-label={playing ? "Pause" : `Play ${t.title}`}>
+          {playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
+        </button>
+      </span>
       <span className="q-text">
         <span className="q-title" dir="auto">
           {t.title}
@@ -33,162 +35,193 @@ function QueueRow({ t, onPlay, current, onRemove }: { t: Track; onPlay: () => vo
           {t.artist}
         </span>
       </span>
-      {onRemove && (
-        <button className="icon-btn q-remove" onClick={onRemove} aria-label="Remove from queue">
-          <X size={16} />
+      <span className="q-tools">
+        {onRemove && (
+          <button className="icon-btn" onClick={onRemove} data-tip="Remove from queue" aria-label="Remove from queue">
+            <CloseIcon size={14} />
+          </button>
+        )}
+        <button className="icon-btn" onClick={(e) => openMenu(e, t)} aria-label={`More options for ${t.title}`}>
+          <MoreIcon size={16} />
         </button>
+      </span>
+    </div>
+  );
+}
+
+const Empty = () => (
+  <div className="right-empty">
+    <NoteIcon size={36} />
+    <p>Play something to see it here.</p>
+  </div>
+);
+
+function Queue() {
+  const { history } = usePulse();
+  const current = usePlayer((s) => s.current);
+  const queue = usePlayer((s) => s.queue);
+  const upcoming = usePlayer((s) => s.upcoming);
+  const source = usePlayer((s) => s.source);
+  const [tab, setTab] = useState<"queue" | "recent">("queue");
+  return (
+    <>
+      <div className="queue-tabs">
+        <Chips options={[["queue", "Queue"], ["recent", "Recently played"]]} value={tab} onChange={setTab} />
+      </div>
+      {tab === "recent" ? (
+        <div className="queue">
+          {history.slice(0, 50).map((t) => (
+            <QueueRow key={t.id} t={t} onPlay={() => player.play(t, history, { key: "history", title: "Recently Played", route: { kind: "history" } })} />
+          ))}
+          {!history.length && <p className="muted small">Songs you play show up here.</p>}
+        </div>
+      ) : !current ? (
+        <Empty />
+      ) : (
+        <div className="queue">
+          <h4>Now playing</h4>
+          <QueueRow t={current} current onPlay={() => player.toggle()} />
+          {queue.length > 0 && (
+            <>
+              <div className="queue-head">
+                <h4>Next in queue</h4>
+                <button className="link-btn" onClick={() => player.clearQueue()}>
+                  Clear queue
+                </button>
+              </div>
+              {queue.map((t, i) => (
+                <QueueRow key={`${t.id}-${i}`} t={t} onPlay={() => player.jumpToQueued(i)} onRemove={() => player.removeFromQueue(i)} />
+              ))}
+            </>
+          )}
+          {upcoming.length > 0 && (
+            <>
+              <h4 dir="auto">{source ? `Next from: ${source.title}` : "Next up"}</h4>
+              {upcoming.slice(0, 50).map((t, i) => (
+                <QueueRow key={`${t.id}-${i}`} t={t} onPlay={() => player.jumpToUpcoming(i)} />
+              ))}
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The artist's own photo and a follow button. */
+function AboutArtist({ id, name }: { id: string; name: string }) {
+  const { setRoute, isSaved, toggleSaved } = usePulse();
+  const [page, setPage] = useState<CollectionPage | null>(() => peekCollection("artist", id));
+  useEffect(() => {
+    let alive = true;
+    setPage(peekCollection("artist", id));
+    // the song itself goes first
+    const timer = window.setTimeout(() => void fetchCollectionPage("artist", id).then((p) => alive && setPage(p), () => {}), 1200);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [id]);
+  const coll = { kind: "artist", id, title: page?.title || name, thumbnail: page?.thumbnail ?? null };
+  return (
+    <div className="np-card about" role="button" onClick={() => setRoute(artistRoute(id, name))}>
+      {page?.thumbnail && <Cover src={page.thumbnail} px={640} className="about-photo" />}
+      <div className={`np-card-head ${page?.thumbnail ? "over" : ""}`}>About the artist</div>
+      <div className="about-foot">
+        <strong dir="auto">{coll.title}</strong>
+        <button
+          className="btn-outline"
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleSaved(coll);
+          }}
+        >
+          {isSaved(coll) ? "Following" : "Follow"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function NowPlaying({ t }: { t: Track }) {
+  const { setRoute, setRightPanel } = usePulse();
+  const tint = useArtworkColor(t.thumbnail);
+  const lyrics = useLyrics(t);
+  const nextUp = usePlayer((s) => s.queue[0] ?? s.upcoming[0]);
+  const queued = usePlayer((s) => s.queue.length > 0);
+  const preview = lyrics?.text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !/^[♪♫\s]+$/.test(l))
+    .slice(0, 5)
+    .join("\n");
+  return (
+    <div className="np">
+      <Cover src={t.thumbnail} px={720} className="np-cover" key={t.id} />
+      <div className="np-meta">
+        <div>
+          <a className={`np-title ${t.albumId ? "" : "plain"}`} dir="auto" onClick={() => t.albumId && setRoute({ kind: "collection", coll: { kind: "album", id: t.albumId, title: t.album ?? "Album", thumbnail: t.thumbnail } })}>
+            {t.title}
+          </a>
+          <a className={`np-artist ${t.artistId ? "" : "plain"}`} dir="auto" onClick={() => t.artistId && setRoute(artistRoute(t.artistId, t.artist.split(",")[0]))}>
+            {t.artist}
+          </a>
+        </div>
+        <LikeButton t={t} size={22} />
+      </div>
+      {preview && (
+        <div className="np-card lyrics-card" style={{ background: tint }} role="button" onClick={() => setRoute({ kind: "lyrics" })}>
+          <div className="np-card-head">Lyrics</div>
+          <div className="np-lyrics-preview" dir="auto">
+            {preview}
+          </div>
+        </div>
+      )}
+      {t.artistId && <AboutArtist id={t.artistId} name={t.artist.split(",")[0]} />}
+      {nextUp && (
+        <div className="np-card">
+          <div className="np-card-head">
+            <span>Next in queue</span>
+            <button className="link-btn" onClick={() => setRightPanel("queue")}>
+              Open queue
+            </button>
+          </div>
+          <QueueRow t={nextUp} onPlay={() => (queued ? player.jumpToQueued(0) : player.jumpToUpcoming(0))} />
+        </div>
       )}
     </div>
   );
 }
 
 export function RightPanel() {
-  const p = usePulse();
-  const { rightPanel, setRightPanel, currentTrack, userQueue, autoplayQueue, lyrics, lyricsLoading, elapsed } = p;
-  const tint = useArtworkColor(currentTrack?.thumbnail);
+  const { rightPanel, setRightPanel, setRoute } = usePulse();
+  const t = usePlayer((s) => s.current);
+  const source = usePlayer((s) => s.source);
   const openMenu = useTrackMenu();
-  const lyricsBox = useRef<HTMLDivElement>(null);
-
-  const activeLine = useMemo(() => {
-    const lines = lyrics?.lines;
-    if (!lines?.length) return -1;
-    let idx = -1;
-    for (let i = 0; i < lines.length; i++) if (lines[i].start <= elapsed + 0.25) idx = i;
-    return idx;
-  }, [lyrics, elapsed]);
-
-  useEffect(() => {
-    if (rightPanel !== "lyrics" || activeLine < 0) return;
-    const el = lyricsBox.current?.querySelector<HTMLElement>(`[data-line="${activeLine}"]`);
-    el?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [activeLine, rightPanel]);
-
   if (rightPanel === "none") return null;
-
-  const title = rightPanel === "queue" ? "Queue" : rightPanel === "lyrics" ? "Lyrics" : currentTrack?.album || currentTrack?.title || "Now playing";
-  const liked = currentTrack ? p.isLiked(currentTrack.id) : false;
-  const nextUp = userQueue[0] ?? autoplayQueue[0];
-
+  const queue = rightPanel === "queue";
   return (
-    <aside className="right panel" style={rightPanel === "lyrics" ? { background: `linear-gradient(180deg, ${tint} 0%, color-mix(in srgb, ${tint} 55%, #000) 100%)` } : undefined}>
+    <aside className="right panel">
       <header className="right-head">
-        <span className="right-title" dir="auto">
-          {title}
-        </span>
-        <div style={{ display: "flex", gap: 2 }}>
-          {currentTrack && rightPanel === "nowplaying" && (
-            <button className="icon-btn" onClick={(e) => openMenu(e, currentTrack)} aria-label="More options">
-              <MoreHorizontal size={18} />
+        {queue ? (
+          <span className="right-title">Queue</span>
+        ) : (
+          <a className={`right-title ${source?.route ? "" : "plain"}`} dir="auto" onClick={() => source?.route && setRoute(source.route)}>
+            {source?.title ?? t?.album ?? t?.title ?? "Now playing"}
+          </a>
+        )}
+        <div>
+          {t && !queue && (
+            <button className="icon-btn" onClick={(e) => openMenu(e, t)} data-tip="More options" aria-label="More options">
+              <MoreIcon size={18} />
             </button>
           )}
-          <button className="icon-btn" onClick={() => setRightPanel("none")} aria-label="Close panel">
-            <X size={18} />
+          <button className="icon-btn" onClick={() => setRightPanel("none")} data-tip="Close" aria-label="Close panel">
+            <CloseIcon size={16} />
           </button>
         </div>
       </header>
-
-      <div className="right-scroll" ref={lyricsBox}>
-        {!currentTrack ? (
-          <div className="right-empty">
-            <Music2 size={40} />
-            <p>Play something to see it here.</p>
-          </div>
-        ) : rightPanel === "nowplaying" ? (
-          <div className="np">
-            <div className="np-glow" style={{ background: `radial-gradient(120% 80% at 50% 0%, ${tint}aa, transparent 70%)` }} />
-            <Cover src={currentTrack.thumbnail} className="np-cover" />
-            <div className="np-meta">
-              <div style={{ minWidth: 0 }}>
-                <div className="np-title" dir="auto">
-                  {currentTrack.title}
-                </div>
-                <div className="np-artist" dir="auto">
-                  {currentTrack.artist}
-                </div>
-              </div>
-              <button className={`icon-btn like ${liked ? "on" : ""}`} onClick={() => p.toggleLike(currentTrack)} aria-label="Like">
-                <Heart size={20} fill={liked ? "currentColor" : "none"} />
-              </button>
-            </div>
-
-            <button className="np-card lyrics-card" style={{ background: tint }} onClick={() => setRightPanel("lyrics")}>
-              <div className="np-card-head">Lyrics</div>
-              {lyricsLoading ? (
-                <div className="np-lyrics-preview muted">Loading lyrics…</div>
-              ) : lyrics ? (
-                <div className="np-lyrics-preview" dir="auto">
-                  {lyrics.text.split("\n").map((l) => l.trim()).filter((l) => l && !/^[♪♫\s]+$/.test(l)).slice(0, 5).join("\n")}
-                </div>
-              ) : (
-                <div className="np-lyrics-preview muted">No lyrics for this one.</div>
-              )}
-            </button>
-
-            {nextUp && (
-              <div className="np-card">
-                <div className="np-card-head">
-                  <span>Next in queue</span>
-                  <button className="link-btn" onClick={() => setRightPanel("queue")}>
-                    Open queue
-                  </button>
-                </div>
-                <QueueRow t={nextUp} onPlay={() => p.nextTrack()} />
-              </div>
-            )}
-          </div>
-        ) : rightPanel === "queue" ? (
-          <div className="queue">
-            <h4>Now playing</h4>
-            <QueueRow t={currentTrack} current onPlay={p.togglePlayPause} />
-            {userQueue.length > 0 && (
-              <>
-                <div className="queue-head">
-                  <h4>Next in queue</h4>
-                  <button className="link-btn" onClick={p.clearUserQueue}>
-                    Clear queue
-                  </button>
-                </div>
-                {userQueue.map((t, i) => (
-                  <QueueRow key={`${t.id}-${i}`} t={t} onPlay={() => p.playTrack(t)} onRemove={() => p.removeFromUserQueue(i)} />
-                ))}
-              </>
-            )}
-            <h4>Next from: Autoplay</h4>
-            {autoplayQueue.length === 0 ? (
-              <p className="muted small">Autoplay will add similar songs here.</p>
-            ) : (
-              autoplayQueue.slice(0, 40).map((t, i) => <QueueRow key={`${t.id}-${i}`} t={t} onPlay={() => p.playTrack(t, autoplayQueue)} />)
-            )}
-          </div>
-        ) : (
-          <div className="lyrics">
-            {lyricsLoading ? (
-              <p className="lyric-line">Loading lyrics…</p>
-            ) : !lyrics ? (
-              <p className="lyric-line">Looks like we don't have lyrics for this song.</p>
-            ) : lyrics.lines?.length ? (
-              lyrics.lines.map((l, i) => (
-                <p
-                  key={i}
-                  data-line={i}
-                  dir="auto"
-                  className={`lyric-line synced ${i === activeLine ? "active" : i < activeLine ? "past" : ""}`}
-                  onClick={() => p.seek(l.start)}
-                >
-                  {l.text}
-                </p>
-              ))
-            ) : (
-              lyrics.text.split("\n").map((l, i) => (
-                <p key={i} className="lyric-line active" dir="auto">
-                  {l || "\u00a0"}
-                </p>
-              ))
-            )}
-            {lyrics?.source && <p className="lyrics-source">{lyrics.source}</p>}
-          </div>
-        )}
-      </div>
+      <div className="right-scroll scroll">{queue ? <Queue /> : t ? <NowPlaying t={t} /> : <Empty />}</div>
     </aside>
   );
 }

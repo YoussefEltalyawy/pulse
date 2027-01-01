@@ -1,3 +1,4 @@
+import { resizeCover } from "./engine";
 import { isTauri, nativeHttpRequest } from "./tauriBridge";
 
 const cache = new Map<string, Promise<string>>();
@@ -47,7 +48,11 @@ export function artworkColor(url?: string | null): Promise<string> {
   if (!url) return Promise.resolve(FALLBACK);
   let p = cache.get(url);
   if (!p) {
-    p = extract(url).catch(() => FALLBACK);
+    // a 60-pixel copy is plenty for a colour
+    p = extract(resizeCover(url, 60)).catch(() => {
+      cache.delete(url);
+      return FALLBACK;
+    });
     cache.set(url, p);
   }
   return p;
