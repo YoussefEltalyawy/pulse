@@ -137,6 +137,13 @@ struct ExploreView: View {
         model?.type(text)
         while model?.results == nil, model?.failed != true, Date().timeIntervalSince(began) < 40 { try? await Task.sleep(nanoseconds: 50_000_000) }
         print("PULSE search “\(text)”: \(String(format: "%.2f", Date().timeIntervalSince(began)))s, first: \(model?.results?.songs.first.map { $0.title + " – " + $0.artist } ?? "none")")
+        if let second = value("-pulse-then") {                     // the same again with everything already running, which is the usual case
+            let again = Date()
+            query = second
+            model?.type(second)
+            while model?.resultsFor != second, model?.failed != true, Date().timeIntervalSince(again) < 30 { try? await Task.sleep(nanoseconds: 20_000_000) }
+            print("PULSE next search “\(second)”: \(String(format: "%.2f", Date().timeIntervalSince(again)))s, first: \(model?.results?.songs.first.map { $0.title + " – " + $0.artist } ?? "none")")
+        }
         guard args.contains("-pulse-play"), let songs = model?.results?.songs, let first = songs.first else { return }
         try? await Task.sleep(nanoseconds: 4_000_000_000)
         let tapped = Date()

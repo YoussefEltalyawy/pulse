@@ -128,10 +128,10 @@ jobs:
             xcrun simctl io "$UDID" screenshot "shots/$n.png"
             grep PULSE "shots/$n.log" || echo "$n: no output"
           }
-          shot warmup 20 -pulse-search "drake"
-          shot search-song 14 -pulse-search "hotline bling"
+          shot warmup 22 -pulse-search "drake" -pulse-then "wegz"
+          shot search-song 20 -pulse-search "hotline bling" -pulse-then "amr diab"
           shot search-typo 30 -pulse-search "kendrik not like us" -pulse-play
-          shot search-under-load 20 -pulse-load -pulse-search "tommy"
+          shot search-under-load 24 -pulse-load -pulse-search "tommy" -pulse-then "frank ocean"
           shot artist 14 -pulse-artist UCaA0_e02nT85T8h3xMclMvA
           shot artist-by-name 14 -pulse-open "Tommy Gun"
           for f in shots/*.png; do          # readable from the log as well

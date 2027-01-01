@@ -54,6 +54,15 @@ struct YTShelf: Decodable {
     }
 }
 
+#if DEBUG
+/// When things happened after launch, for the live check on the build machine (only with -pulse-search).
+enum Timeline {
+    static let began = Date()
+    static let on = ProcessInfo.processInfo.arguments.contains("-pulse-search")
+    static func note(_ what: @autoclosure () -> String) { if on { print("PULSE   +\(String(format: "%.2f", Date().timeIntervalSince(began)))s \(what())") } }
+}
+#endif
+
 /// Serves the bundled engine files on app://host/ and forwards the engine's network calls to the IPv4 client.
 @MainActor
 final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKURLSchemeHandler {
@@ -87,6 +96,10 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKURLSchemeHandle
         let binary = (o["binary"] as? Bool) ?? false
         let timeout = (o["timeout"] as? NSNumber)?.doubleValue ?? 30
         Task {
+            #if DEBUG
+            let asked = Date()
+            defer { Timeline.note("\(url.host ?? "")\(url.path) took \(String(format: "%.2f", Date().timeIntervalSince(asked)))s") }
+            #endif
             do {
                 let r = try await Self.pooled(url) ? pooledRequest(url: url, method: method, headers: headers, body: body)
                                                    : v4Request(url: url, method: method, headers: headers, body: body, timeout: timeout)
@@ -162,6 +175,9 @@ final class EngineHost: NSObject, WKNavigationDelegate {
         cfg.userContentController.addScriptMessageHandler(b, contentWorld: .page, name: "net")
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: cfg)
         super.init()
+        #if DEBUG
+        Timeline.note("engine starts")
+        #endif
         webView.navigationDelegate = self
         if let u = URL(string: "app://host/host.html") { webView.load(URLRequest(url: u)) }
     }
@@ -170,6 +186,9 @@ final class EngineHost: NSObject, WKNavigationDelegate {
         Task { @MainActor in                           // open the YouTube sessions now, so the first search and the first song are quick
             _ = try? await self.call("return await window.host.warm(l)", ["l": Self.loc()])
         }
+        #if DEBUG
+        Timeline.note("engine page loaded")
+        #endif
         loaded = true
         waiters.forEach { $0.resume() }
         waiters = []
