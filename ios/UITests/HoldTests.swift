@@ -30,6 +30,7 @@ final class HoldTests: XCTestCase {
     func testHoldingOneCardPlaysThatSong() {
         let app = home()
         XCTAssertTrue(item("pick-demo2", in: app).waitForExistence(timeout: 60))
+        if !item("card-demo2", in: app).isHittable { app.swipeUp(velocity: .slow) }
         picture("home")
         if !item("card-demo2", in: app).isHittable { app.swipeUp(velocity: .slow) }
         hold("card-demo2", in: app)
@@ -37,6 +38,25 @@ final class HoldTests: XCTestCase {
         let title = item("playing-title", in: app)
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertEqual(title.label, "Song 2")
+    }
+
+    /// Tapping a card plays that card's song, and its ⋯ opens the menu of that song.
+    func testTappingOneCardAndItsMoreButton() {
+        let app = home()
+        XCTAssertTrue(item("pick-demo2", in: app).waitForExistence(timeout: 60))
+        if !item("more-demo2", in: app).isHittable { app.swipeUp(velocity: .slow) }
+        item("card-demo2", in: app).tap()
+        let title = item("playing-title", in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertEqual(title.label, "Song 2")
+        item("more-demo1", in: app).tap()
+        XCTAssertTrue(app.buttons["Play next"].waitForExistence(timeout: 10), "no menu behind the dots")
+        sleep(1)
+        picture("more-demo1")
+        app.buttons["Like"].tap()
+        sleep(1)
+        item("more-demo2", in: app).tap()
+        XCTAssertTrue(app.buttons["Like"].waitForExistence(timeout: 10), "liking song 1 must not like song 2")
     }
 
     func testEachQuickPickHasItsOwnMenu() {

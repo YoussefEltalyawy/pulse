@@ -37,6 +37,7 @@ struct PulseApp: App {
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
+                        Lines.shared.wake()                      // the connection to YouTube is open before you ask for anything
                         if sync.isSignedIn { sync.startPolling() }
                     } else if phase == .background {
                         sync.stopPolling()

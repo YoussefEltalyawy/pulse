@@ -146,9 +146,61 @@ struct SongList: View {
     }
 }
 
+/// One song in a shelf. Tapping the cover or title plays it, holding it opens its menu, and so does the ⋯ beside the title.
+struct SongCard: View {
+    @Environment(PlayerModel.self) private var player
+    let track: Track
+    let queue: [Track]
+    var size: CGFloat = 150
+
+    var body: some View {
+        let playing = player.current == track && player.isPlaying
+        VStack(alignment: .leading, spacing: 5) {
+            Button { tap(); player.play(track, in: queue) } label: {
+                Cover(track: track, radius: 10, px: 450).frame(width: size, height: size)
+                    .overlay {
+                        if playing {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.35))
+                            Image(systemName: "waveform").font(.title2.weight(.bold)).foregroundStyle(.white)
+                        }
+                    }
+                    .holdable(radius: 10)
+            }
+            .buttonStyle(PressStyle())
+            .contextMenu { TrackMenuItems(track: track) }
+            .accessibilityLabel("\(track.title), \(track.artist)")
+            .accessibilityIdentifier("card-\(track.id)")
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title).font(.ar(track.title, .subheadline, .medium)).foregroundStyle(playing ? Theme.accent : Color.primary).lineLimit(1)
+                    Text(track.artist).font(.ar(track.artist, .caption)).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { tap(); player.play(track, in: queue) }
+                .accessibilityHidden(true)
+                Menu { TrackMenuItems(track: track) } label: {
+                    Image(systemName: "ellipsis").font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.7))
+                        .frame(width: 34, height: 40).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("More for \(track.title)")
+                .accessibilityIdentifier("more-\(track.id)")
+            }
+            .frame(width: size)
+        }
+    }
+}
+
+/// Gives a little under the finger, so it is clear which song is being touched.
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed ? 0.95 : 1).animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
 /// A horizontal row of song cards.
 struct TrackShelf: View {
-    @Environment(PlayerModel.self) private var player
     let title: String
     var subtitle: String? = nil
     let tracks: [Track]
@@ -160,16 +212,7 @@ struct TrackShelf: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(tracks) { t in
-                            VStack(alignment: .leading, spacing: 5) {
-                                Cover(track: t, radius: 10, px: 450).frame(width: 150, height: 150)
-                                    .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
-                                Text(t.title).font(.ar(t.title, .subheadline, .medium)).lineLimit(1).frame(width: 150, alignment: .leading)
-                                Text(t.artist).font(.ar(t.artist, .caption)).foregroundStyle(Theme.muted).lineLimit(1).frame(width: 150, alignment: .leading)
-                            }
-                            .holdable(radius: 10)
-                            .onTapGesture { tap(); player.play(t, in: tracks) }
-                            .contextMenu { TrackMenuItems(track: t) }
-                            .songElement("card-\(t.id)")
+                            SongCard(track: t, queue: tracks)
                         }
                     }
                     .padding(.horizontal, 20)
@@ -228,6 +271,10 @@ struct HomeView: View {
     @State private var error: String?
     @State private var mixes: [HomeMix] = []
     @State private var mixesLoaded = false
+    @State private var again: [Track] = []                      // Listen again, as it was when Home came up: it must not move under your finger
+    @State private var loadedFor = ""
+    @State private var loadedAt: Date?
+    @State private var loading: Task<Void, Never>?
     @State private var recents: [Coll] = []
     private let moods = ["All", "Relax", "Sleep", "Energize", "Sad", "Romance", "Focus", "Party"]
 
@@ -270,13 +317,11 @@ struct HomeView: View {
             .navigationDestination(for: LibSource.self) { TrackListScreen(source: $0) }
             .navigationDestination(for: SongsPage.self) { SongsScreen(page: $0) }
             .task(id: musicSource + "|" + lastfmKey) {                  // choosing a different music source in Settings reloads Home
-                results = []
-                mood = 0
-                quick = []
-                await loadAll()
+                await refresh()
             }
-            .refreshable { mixesLoaded = false; await loadAll() }
-            .onAppear { recents = RecentPages.all(); now = Date() }
+            .refreshable { await refresh(force: true) }
+            .onAppear { recents = RecentPages.all(); now = Date(); again = Array(player.lib.history.prefix(12)) }
+            .onChange(of: player.lib.history.isEmpty) { _, _ in again = Array(player.lib.history.prefix(12)) }
             .onChange(of: scenePhase) { _, p in if p == .active { now = Date() } }
             .miniPlayerClearance()
         }
@@ -349,7 +394,7 @@ struct HomeView: View {
                 SectionHeader(title: "Quick picks", subtitle: "Based on your listening") {
                     if !quick.isEmpty { PillButton(title: "Play all", icon: "play.fill") { player.play(quick[0], in: quick) } }
                 }
-                if quick.isEmpty && error == nil { RowsPlaceholder(count: 4) } else { QuickPicksGrid(tracks: quick) }
+                if quick.isEmpty && loading != nil { RowsPlaceholder(count: 4) } else { QuickPicksGrid(tracks: quick) }
             }
             .homeBlock()
         }
@@ -362,7 +407,7 @@ struct HomeView: View {
                 Shelf(title: shelf.title, items: shelf.colls).homeBlock(top: 10, bottom: 10)
             }
         }
-        if on("listen") && !player.lib.history.isEmpty { TrackShelf(title: "Listen again", tracks: Array(player.lib.history.prefix(12))).homeBlock(top: 10, bottom: 10) }
+        if on("listen") && !again.isEmpty { TrackShelf(title: "Listen again", tracks: again).homeBlock(top: 10, bottom: 10) }
         if on("because") && !because.isEmpty { TrackShelf(title: becauseTitle, subtitle: "Because you played", tracks: because).homeBlock(top: 10, bottom: 10) }
     }
 
@@ -566,44 +611,111 @@ struct HomeView: View {
         return out
     }
 
-    private func loadAll() async {
-        recents = RecentPages.all()
-        if lfm { await loadLastFM() } else {
-            let shouldBuildMixes = on("made") && !mixesLoaded
-            async let made: Void = shouldBuildMixes ? buildMixes() : ()
-            let seeds = personalSeeds()
-            if quick.isEmpty && !seeds.isEmpty { quick = Array(seeds.prefix(8)) }       // immediate personal rows while radio catches up
-            var personalized = false
-            if !seeds.isEmpty {
-                let personal = await personalRadioMix(seeds: seeds, limit: 24, includeSeeds: true)
-                if personal.count >= 8 { quick = personal; personalized = true }
+    /// What Home was made from; a different answer here means it has to be made again.
+    private var recipe: String { [musicSource, lastfmKey, tasteLangs, tasteArtists, hidden, signedIn ? "in" : "", EngineHost.loc()].joined(separator: "|") }
+
+    /// Home as it was last time, kept between launches so it is there at once.
+    private struct Kept: Codable, Sendable {
+        var quick: [Track], picked: [Track], pickedLabel: String, because: [Track], becauseTitle: String, mixes: [HomeMix], shelves: [YTShelf]
+    }
+
+    /// Loads Home when there is a reason to: the first time, after an hour, after a change in Settings, or when pulled down.
+    /// Coming back from another tab or page leaves it exactly as it was.
+    private func refresh(force: Bool = false) async {
+        let key = recipe
+        func recent() -> Bool { loadedFor == key && loadedAt.map { Date().timeIntervalSince($0) < 3600 } == true }
+        if !force {
+            if recent() { return }
+            if loadedFor != key {
+                if let running = loading { running.cancel(); loading = nil }
+                if !loadedFor.isEmpty { quick = []; picked = []; because = []; mixes = []; ytShelves = []; results = []; mood = 0 }
+                if let k: (value: Kept, at: Date) = Saved.pages.read("home:" + key) {
+                    quick = k.value.quick; picked = k.value.picked; pickedLabel = k.value.pickedLabel
+                    because = k.value.because; becauseTitle = k.value.becauseTitle; mixes = k.value.mixes; ytShelves = k.value.shelves
+                    mixesLoaded = true
+                    loadedAt = k.at
+                } else { mixesLoaded = false; loadedAt = nil }
+                loadedFor = key
+                if recent() { return }
             }
-            if !personalized {
-                do {
-                    let t = try await engine.quickPicks()
-                    if !t.isEmpty { quick = t }
-                    error = nil
-                } catch { self.error = "Home failed: " + String(error.localizedDescription.prefix(160)) }
-            } else { error = nil }
-            if signedIn, let shelves: [YTShelf] = try? await engine.get("/api/ythome") { ytShelves = shelves } else if !signedIn { ytShelves = [] }
-            let artists = Taste.artists(tasteArtists), langs = Taste.langs(tasteLangs)
-            if on("mix"), !artists.isEmpty || !langs.isEmpty {
-                let ids = artists.prefix(6).map { $0.id }.joined(separator: ",")
-                let l = EngineHost.enc(langs.prefix(3).joined(separator: ","))
-                pickedLabel = (artists.prefix(2).map { $0.name } + langs.prefix(1)).joined(separator: ", ")
-                if let raw: [RawTrack] = try? await engine.get("/api/mix?artists=\(EngineHost.enc(ids))&langs=\(l)") { picked = raw.compactMap { Track($0) }.prefix(16).map { $0 } }
-            } else if on("mix"), seeds.count > 1 {
-                pickedLabel = "From your listening"
-                let quickIDs = Set(quick.map { $0.id })
-                picked = await personalRadioMix(seeds: Array(seeds.dropFirst().prefix(3)), limit: 16, includeSeeds: false).filter { !quickIDs.contains($0.id) }
-            } else { picked = [] }
-            if on("because"), let last = player.lib.history.first, last.id.count >= 11 {
-                becauseTitle = last.title
-                if let r = try? await engine.radio(last.id) { because = Array(r.filter { $0.id != last.id }.prefix(14)) }
-            }
-            await made
         }
-        if lfm, on("made"), !mixesLoaded { await buildMixes() }
+        if let running = loading { await running.value; return }
+        // not tied to this view being on screen: switching tabs must not stop it halfway
+        let job = Task { @MainActor in
+            let ok = await loadAll()
+            if Task.isCancelled { return }
+            loading = nil
+            guard ok, !quick.isEmpty else { return }               // not taken for finished: the next visit tries again
+            loadedAt = Date()
+            Saved.pages.write(Kept(quick: quick, picked: picked, pickedLabel: pickedLabel, because: because, becauseTitle: becauseTitle, mixes: mixes, shelves: ytShelves), for: "home:" + key)
+        }
+        loading = job
+        await job.value
+    }
+
+    /// Every shelf on its own, each shown when it is ready.
+    private func loadAll() async -> Bool {
+        recents = RecentPages.all()
+        if lfm {
+            await loadLastFM()
+            if on("made") { await buildMixes() }
+            return error == nil
+        }
+        let seeds = personalSeeds()
+        if quick.isEmpty && !seeds.isEmpty { quick = Array(seeds.prefix(8)) }       // immediate personal rows while radio catches up
+        async let a = loadQuick(seeds)
+        async let b: Void = loadPicked(seeds)
+        async let c: Void = loadBecause()
+        async let d: Void = loadShelves()
+        async let e: Void = on("made") ? buildMixes() : ()
+        _ = await (b, c, d, e)
+        return await a
+    }
+
+    private func loadQuick(_ seeds: [Track]) async -> Bool {
+        guard on("quick") || seeds.isEmpty else { return true }
+        if !seeds.isEmpty {
+            let personal = await personalRadioMix(seeds: seeds, limit: 24, includeSeeds: true)
+            if personal.count >= 8 { if !Task.isCancelled { quick = personal; error = nil }; return true }
+        }
+        do {
+            let t = try await engine.quickPicks()
+            if Task.isCancelled { return false }
+            if !t.isEmpty { quick = t }
+            error = nil
+            return !t.isEmpty
+        } catch {
+            if quick.isEmpty, !Task.isCancelled { self.error = Reach.shared.online ? "YouTube Music is slow to answer. Pull down to try again." : "You're offline. Your downloads still play." }
+            return false
+        }
+    }
+
+    private func loadPicked(_ seeds: [Track]) async {
+        guard on("mix") else { return }
+        let artists = Taste.artists(tasteArtists), langs = Taste.langs(tasteLangs)
+        if !artists.isEmpty || !langs.isEmpty {
+            let list = await engine.mix(artists: artists.prefix(6).map { $0.id }, langs: Array(langs.prefix(3)), limit: 16)
+            if Task.isCancelled || list.isEmpty { return }
+            pickedLabel = (artists.prefix(2).map { $0.name } + langs.prefix(1)).joined(separator: ", ")
+            picked = list
+        } else if seeds.count > 1 {
+            let list = await personalRadioMix(seeds: Array(seeds.dropFirst().prefix(3)), limit: 24, includeSeeds: false)
+            if Task.isCancelled || list.isEmpty { return }
+            let taken = Set(seeds.prefix(8).map { $0.id })
+            pickedLabel = "From your listening"
+            picked = Array(list.filter { !taken.contains($0.id) }.prefix(16))
+        }
+    }
+
+    private func loadBecause() async {
+        guard on("because"), let last = player.lib.history.first, last.id.count >= 11, let r = try? await engine.radio(last.id), !Task.isCancelled else { return }
+        becauseTitle = last.title
+        because = Array(r.filter { $0.id != last.id }.prefix(14))
+    }
+
+    private func loadShelves() async {
+        guard signedIn else { ytShelves = []; return }
+        if let shelves: [YTShelf] = try? await engine.get("/api/ythome"), !Task.isCancelled { ytShelves = shelves }
     }
 
     /// "Made for you": two mixes from the artists you play most (your own songs by them, plus their radios),
@@ -616,7 +728,6 @@ struct HomeView: View {
             if !a.isEmpty { count[a, default: 0] += 1 }
         }
         let top = count.sorted { $0.value > $1.value }.map { $0.key }
-        let palette: [Color] = [Theme.accent, Color(red: 0.30, green: 0.76, blue: 1), Color(red: 0.64, green: 0.90, blue: 0.21)]
         let byArtist: (String) -> [Track] = { a in history.filter { $0.artist.hasPrefix(a) } }
 
         let artistGroups = (0..<2).map { k in Array(top.dropFirst(k * 3).prefix(3)) }.filter { !$0.isEmpty }
@@ -641,17 +752,18 @@ struct HomeView: View {
             guard tracks.count >= 5 else { continue }
             let names = artists.prefix(2).joined(separator: ", ")
             out.append(HomeMix(id: "mix\(k)", label: "Mix \(out.count + 1)", detail: artists.count > 2 ? "\(names) and more" : names,
-                               tracks: Array(tracks.prefix(40)), color: palette[out.count % palette.count]))
+                               tracks: Array(tracks.prefix(40)), tint: out.count))
         }
 
         if let seed = discoverSeed, let r = radios[seed.id] {
             let heard = Set(history.map { $0.id })
             let fresh = r.filter { !heard.contains($0.id) }
             if fresh.count >= 5 {
-                out.append(HomeMix(id: "discover", label: "Discover", detail: "New songs like \(seed.title)", tracks: fresh, color: palette[2]))
+                out.append(HomeMix(id: "discover", label: "Discover", detail: "New songs like \(seed.title)", tracks: fresh, tint: 2))
             }
         }
-        mixes = out
+        if Task.isCancelled { return }
+        if !out.isEmpty || mixes.isEmpty { mixes = out }
         mixesLoaded = true
     }
 

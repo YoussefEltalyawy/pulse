@@ -182,12 +182,13 @@ struct SymbolArt: View {
 }
 
 /// A personal mix on Home: built from songs you play a lot, and the radios of their artists.
-struct HomeMix: Identifiable, Hashable {
+struct HomeMix: Identifiable, Hashable, Codable {
     let id: String
     let label: String          // "Mix 1", "Discover"
     let detail: String         // "Neon Harbor, Lila Moreno and more"
     let tracks: [Track]
-    let color: Color
+    let tint: Int              // which of the three colours
+    var color: Color { [Theme.accent, Color(red: 0.30, green: 0.76, blue: 1), Color(red: 0.64, green: 0.90, blue: 0.21)][tint % 3] }
 }
 
 /// The square card for a mix: the cover of its first song, with a coloured band and the mix's name.
@@ -284,8 +285,7 @@ enum RecentPages {
 /// Plays an album or playlist without opening it.
 @MainActor
 func playCollection(_ c: Coll, engine: EngineHost, player: PlayerModel, shuffle: Bool = false) async {
-    let kind = ["album", "playlist", "artist"].contains(c.kind) ? c.kind : "playlist"
-    guard let page: PageData = try? await engine.get("/api/\(kind)/\(EngineHost.enc(c.id))") else { player.notify("Couldn't open \(c.title)"); return }
+    guard let page = try? await Pages.shared.songs(c) else { player.notify("Couldn't open \(c.title)"); return }
     var list = (page.tracks ?? []).compactMap { Track($0) }
     if shuffle { list.shuffle() }
     guard let first = list.first else { player.notify("No songs in \(c.title)"); return }

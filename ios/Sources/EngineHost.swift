@@ -8,17 +8,17 @@ struct StreamInfo: Decodable {
     let itag: Int?
     let approxMs: Int?        // how long YouTube says the song is
 }
-struct RawTrack: Decodable {
+struct RawTrack: Codable, Sendable, Equatable {
     let videoId: String
     let title: String?
-    let artists: [String]?
+    var artists: [String]?
     var artistIds: [String]? = nil
-    let album: String?
+    var album: String?
     var albumId: String? = nil
     let video: Bool?
-    let explicit: Bool?
-    let duration: String?
-    let thumbnail: String?
+    var explicit: Bool?
+    var duration: String?
+    var thumbnail: String?
 }
 struct RawSection: Decodable { let items: [RawTrack] }
 
@@ -35,11 +35,17 @@ struct AccountInfo: Decodable {
 }
 
 /// One shelf of the signed-in account's own YouTube Music home: songs, or albums and playlists.
-struct YTShelf: Decodable {
+struct YTShelf: Codable, Sendable {
     let title: String
     let tracks: [RawTrack]
     let colls: [Coll]
     enum CodingKeys: String, CodingKey { case title, kind, items }
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(title, forKey: .title)
+        try c.encode(tracks.isEmpty ? "colls" : "tracks", forKey: .kind)
+        if tracks.isEmpty { try c.encode(colls, forKey: .items) } else { try c.encode(tracks, forKey: .items) }
+    }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         title = try c.decode(String.self, forKey: .title)
@@ -167,6 +173,7 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     private var waiters: [CheckedContinuation<Void, Error>] = []
     private var hostOK = false
     private var reloading: Task<Void, Never>?
+    @ObservationIgnored private var radios: [String: (at: Date, job: Task<[Track], Error>)] = [:]
 
     override init() {
         let cfg = WKWebViewConfiguration()
@@ -196,6 +203,7 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fail(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { fail(error) }
     private func fail(_ e: Error) {
+        if (e as NSError).code == NSURLErrorCancelled { return }       // replaced by a newer load
         loadError = e
         status = "Engine: page failed to load (\(e.localizedDescription))"
         waiters.forEach { $0.resume(throwing: e) }
@@ -203,7 +211,11 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     }
     private func waitLoaded() async throws {
         if loaded { return }
-        if let e = loadError { throw e }
+        if loadError != nil {                          // a page that failed to load once is loaded again, not given up on for good
+            await reload()
+            if loaded { return }
+            throw loadError ?? URLError(.cannotLoadFromNetwork)
+        }
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in waiters.append(c) }
     }
 
@@ -271,9 +283,12 @@ final class EngineHost: NSObject, WKNavigationDelegate {
 
     /// Any engine endpoint, decoded into the type you ask for.
     func get<T: Decodable>(_ path: String, as type: T.Type = T.self) async throws -> T {
-        let data = try await call("return await window.host.api(p)", ["p": withLoc(path)])
+        let p = withLoc(path)
+        // a web view that iOS has put to sleep never answers, so there is a limit
+        let data = try await Race.run(within: 30) { try await self.api(p) }
         return try JSONDecoder().decode(T.self, from: data)
     }
+    private func api(_ path: String) async throws -> Data { try await call("return await window.host.api(p)", ["p": path]) }
     static func enc(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s }
 
     /// For text someone typed: "&", "+" and "#" are encoded too, so "R&B" is not cut off at "R".
@@ -312,6 +327,7 @@ final class EngineHost: NSObject, WKNavigationDelegate {
         if let i = o["info"] as? [String: Any] { lines.append("Session: seen as \(i["remoteHost"] as? String ?? "?"), visitor \(i["visitor"] as? String ?? "?")") }
         lines.append("Own IPv4 client: \(o["v4client"] as? String ?? "?")")
         lines.append("Signed in: \((o["signedIn"] as? Bool) == true ? "yes" : "no")")
+        if !Trouble.list.isEmpty { lines.append("Recent trouble:"); lines.append(contentsOf: Trouble.list.reversed().map { "  " + $0 }) }
         return lines.joined(separator: "\n")
     }
     func resetConnection() async -> String {
@@ -323,21 +339,43 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     func signOut() async { _ = try? await call("return await window.host.signOut()", [:]) }
 
     func radio(_ id: String) async throws -> [Track] {
-        let raw: [RawTrack] = try await get("/api/radio/\(id)?limit=25")
-        return raw.compactMap { Track($0) }
+        if let r = radios[id], Date().timeIntervalSince(r.at) < 1800, let list = try? await r.job.value { return list }
+        let loc = Self.loc()
+        let job = Task { () async throws -> [Track] in
+            let raw: [RawTrack] = try await Race.run(after: 6, {
+                let list = try await Catalogue.shared.radio(id, loc: loc)
+                if list.isEmpty { throw CatalogueError.notFound }        // started from a music video: the engine finds its song first
+                let songs = list.enumerated().filter { $0.offset == 0 || $0.element.video != true }.map { $0.element }
+                return songs.count >= 15 ? songs : list
+            }, else: { try await self.get("/api/radio/\(id)?limit=25") })
+            return raw.compactMap { Track($0) }
+        }
+        radios = radios.filter { Date().timeIntervalSince($0.value.at) < 1800 }
+        radios[id] = (Date(), job)                     // several shelves start from the same songs
+        do { return try await job.value } catch { radios[id] = nil; throw error }
     }
-    /// Artists by name (remembered by the engine for a while).
-    func artists(_ name: String) async -> [Coll]? { try? await get("/api/artists/search?q=\(Self.encValue(name))", as: [Coll].self) }
+    /// Artists by name.
+    func artists(_ name: String) async -> [Coll]? {
+        let loc = Self.loc()
+        return try? await Race.run(after: 5, { try await Catalogue.shared.artists(name, loc: loc) },
+                                   else: { try await self.get("/api/artists/search?q=\(Self.encValue(name))", as: [Coll].self) })
+    }
+    func suggest(_ q: String) async throws -> [String] { try await Catalogue.shared.suggest(q, loc: Self.loc()) }
     func lyrics(for t: Track) async throws -> Lyrics {
         try await get("/api/lyrics/\(t.id)?title=\(Self.encValue(t.title))&artist=\(Self.encValue(t.artist))&dur=\(t.seconds)")
     }
 
     private var videosOn: Bool { UserDefaults.standard.object(forKey: "ytVideos") == nil || UserDefaults.standard.bool(forKey: "ytVideos") }
 
-    /// Everything for the search page in one call, best match first.
-    func find(_ q: String) async throws -> SearchResults {
-        let raw: RawFind = try await get("/api/find?q=\(Self.encValue(q))&videos=\(videosOn ? 1 : 0)")
-        return SearchResults(raw)
+    /// Everything for the search page, best match first. `early` gets the first results before the details are in.
+    /// YouTube is asked directly; the engine joins in when that fails or takes long.
+    func find(_ q: String, early: @escaping @MainActor (SearchResults) -> Void = { _ in }) async throws -> SearchResults {
+        let videos = videosOn, loc = Self.loc()
+        do {
+            return SearchResults(try await Race.run(after: 5, {
+                try await Catalogue.shared.find(q, videos: videos, loc: loc) { raw in await early(SearchResults(raw)) }
+            }, else: { try await self.get("/api/find?q=\(Self.encValue(q))&videos=\(videos ? 1 : 0)") }))
+        } catch { Trouble.note("search", error); throw error }
     }
 
     /// YouTube Music songs only (no videos), for looking up one known song.
@@ -366,9 +404,10 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     }
 
     private func search(_ q: String, filter: String) async throws -> [Track] {
-        let enc = Self.encValue(q)
-        let data = try await call("return await window.host.api(p)", ["p": withLoc("/api/search?q=\(enc)&filter=\(filter)&limit=20")])
-        return try JSONDecoder().decode([RawTrack].self, from: data).compactMap { Track($0) }
+        let loc = Self.loc()
+        let raw: [RawTrack] = try await Race.run(after: 5, { try await Catalogue.shared.songs(q, videos: filter == "videos", loc: loc) },
+                                                 else: { try await self.get("/api/search?q=\(Self.encValue(q))&filter=\(filter)&limit=20") })
+        return raw.compactMap { Track($0) }
     }
 
     func quickPicks() async throws -> [Track] {

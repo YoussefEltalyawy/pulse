@@ -9,6 +9,7 @@ final class ImageCache: @unchecked Sendable {
     private let cache = NSCache<NSURL, UIImage>()
     private let lock = NSLock()
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
+    private var anySize: [String: NSURL] = [:]            // the last loaded size of each picture
     private let session: URLSession
 
     private init() {
@@ -28,6 +29,11 @@ final class ImageCache: @unchecked Sendable {
         guard maxPixels > 0 else { return img }
         let pixels = max(img.size.width * img.scale, img.size.height * img.scale)
         return pixels + 8 >= maxPixels ? img : nil
+    }
+    /// The same picture at another size, to show until the right one is there.
+    func standIn(for url: URL) -> UIImage? {
+        guard let k = CachedImage.picture(url), let u = lock.withLock({ anySize[k] }) else { return nil }
+        return cache.object(forKey: u)
     }
     func invalidate(_ url: URL) { cache.removeObject(forKey: url as NSURL) }
 
@@ -52,6 +58,7 @@ final class ImageCache: @unchecked Sendable {
         lock.withLock { inFlight[requestKey] = job }
         let img = await job.value
         lock.withLock { inFlight[requestKey] = nil }
+        if let img, let k = CachedImage.picture(url) { lock.withLock { if anySize.count > 3000 { anySize = [:] }; anySize[k] = url as NSURL } }
         if let img { cache.setObject(img, forKey: url as NSURL, cost: Int(img.size.width * img.size.height * img.scale * img.scale * 4)) }
         return img
     }
@@ -88,8 +95,9 @@ struct CachedImage: View {
         self.url = url
         self.maxPixels = maxPixels
         let cached = url.flatMap { ImageCache.shared.image($0, maxPixels: maxPixels) }
-        _img = State(initialValue: cached)
-        _shown = State(initialValue: cached == nil ? nil : url)
+        let other = cached == nil ? url.flatMap { ImageCache.shared.standIn(for: $0) } : nil
+        _img = State(initialValue: cached ?? other)
+        _shown = State(initialValue: cached == nil && other == nil ? nil : url)
     }
 
     var body: some View {
@@ -105,7 +113,7 @@ struct CachedImage: View {
             if let c = ImageCache.shared.image(u, maxPixels: maxPixels) { img = c; shown = u; return }
             // a row that now shows something else must not keep the last picture up while the new one loads;
             // another size of the same picture may
-            if Self.picture(shown) != Self.picture(u) { img = nil; shown = nil }
+            if Self.picture(shown) != Self.picture(u) { img = ImageCache.shared.standIn(for: u); shown = img == nil ? nil : u }
             guard let loaded = await ImageCache.shared.load(u, maxPixels: maxPixels), !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.2)) { img = loaded; shown = u }
         }
@@ -114,7 +122,7 @@ struct CachedImage: View {
 
 extension CachedImage {
     /// An image address without its size, so two sizes of one picture count as the same.
-    static func picture(_ u: URL?) -> String? { u?.absoluteString.replacingOccurrences(of: "=w\\d+-h\\d+.*$", with: "", options: .regularExpression) }
+    nonisolated static func picture(_ u: URL?) -> String? { u?.absoluteString.replacingOccurrences(of: "=w\\d+-h\\d+.*$", with: "", options: .regularExpression) }
 }
 
 /// The gear that opens Settings. It sits in the top bar of every tab so it is always in reach.

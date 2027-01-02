@@ -32,6 +32,7 @@ final class V4Request: @unchecked Sendable {
     private var conn: NWConnection?
     private var buffer = Data()
     private var finished = false
+    private var cancelled = false
     private var completion: ((Result<V4Response, Error>) -> Void)?
 
     init(url: URL, method: String, headers: [String: String], body: Data?) {
@@ -44,6 +45,7 @@ final class V4Request: @unchecked Sendable {
     func start(timeout: TimeInterval, completion: @escaping (Result<V4Response, Error>) -> Void) {
         self.completion = completion
         queue.async { [self] in
+            if cancelled { finish(.failure(CancellationError())); return }
             guard let host = url.host, url.scheme == "https" else { finish(.failure(V4Error.badURL)); return }
             let port = NWEndpoint.Port(rawValue: UInt16(url.port ?? 443)) ?? NWEndpoint.Port.https
             let tls = NWProtocolTLS.Options()
@@ -147,6 +149,8 @@ final class V4Request: @unchecked Sendable {
         }
     }
 
+    func cancel() { queue.async { [self] in cancelled = true; if completion != nil { finish(.failure(CancellationError())) } } }
+
     private func finish(_ result: Result<V4Response, Error>) {
         if finished { return }
         finished = true
@@ -161,11 +165,13 @@ final class V4Request: @unchecked Sendable {
 
 
 func v4Request(url: URL, method: String = "GET", headers: [String: String] = [:], body: Data? = nil, timeout: TimeInterval = 30) async throws -> V4Response {
-    try await withCheckedThrowingContinuation { cont in
-        let req = V4Request(url: url, method: method, headers: headers, body: body)
-        req.start(timeout: timeout) { result in
-            _ = req                                              // keeps the request alive until it finishes
-            cont.resume(with: result)
+    let req = V4Request(url: url, method: method, headers: headers, body: body)
+    return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { cont in
+            req.start(timeout: timeout) { result in
+                _ = req                                          // keeps the request alive until it finishes
+                cont.resume(with: result)
+            }
         }
-    }
+    } onCancel: { req.cancel() }
 }

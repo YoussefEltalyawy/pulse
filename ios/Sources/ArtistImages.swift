@@ -50,6 +50,13 @@ final class ArtistImages {
         return await artist(name: name, search: search) == nil ? nil : known(name: name)
     }
 
+    /// The artist with this name, if it was looked up before.
+    func knownArtist(_ name: String) -> Coll? {
+        let key = Self.key(name)
+        guard let id = store.people?[key] else { return nil }
+        return Coll(kind: "artist", id: id, title: name, subtitle: nil, thumbnail: store.names[key]?.url)
+    }
+
     /// The artist with this name, looked up once. A search that failed is tried again, and is never taken for "no such artist".
     func artist(name: String, search: @escaping @MainActor (String) async -> [Coll]?) async -> Coll? {
         let key = Self.key(name)

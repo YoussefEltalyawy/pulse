@@ -65,6 +65,27 @@ struct SearchModelTests {
         #expect(!m.failed && m.results != nil)
     }
 
+    @Test func itGoesOnTryingUntilThereIsAnAnswer() async throws {
+        var calls = 0
+        let m = SearchModel(defaults: store(), pauseMs: 0, retryMs: [5], laterMs: 20, find: { calls += 1; if calls < 6 { throw URLError(.timedOut) }; return try self.found($0) }, suggest: { _ in [] })
+        m.type("halo")
+        for _ in 0..<300 where m.results == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(m.results != nil && !m.failed && !m.busy && calls == 6)          // nobody pressed anything
+    }
+
+    @Test func firstResultsShowBeforeTheSearchIsComplete() async throws {
+        let m = SearchModel(defaults: store(), pauseMs: 0, search: { q, early in
+            early(try self.found("first"))
+            try await Task.sleep(nanoseconds: 200_000_000)
+            return try self.found("complete")
+        }, suggest: { _ in [] })
+        m.type("halo")
+        try await Task.sleep(nanoseconds: 80_000_000)
+        #expect(m.results?.songs.first?.title == "first" && m.busy)
+        try await settle(m)
+        #expect(m.results?.songs.first?.title == "complete")
+    }
+
     @Test func recentSearchesAreKeptOnceNewestFirstAndCanBeRemoved() {
         let d = store()
         let m = SearchModel(defaults: d, find: { try self.found($0) }, suggest: { _ in [] })

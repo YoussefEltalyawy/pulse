@@ -9,29 +9,39 @@ final class SearchModel {
     private(set) var resultsFor = ""                  // the text `results` belong to
     private(set) var suggestions: [String] = []
     private(set) var busy = false
-    private(set) var failed = false
+    private(set) var failed = false                   // no answer so far; it goes on trying by itself
     private(set) var recents: [String]
 
-    @ObservationIgnored private let find: @MainActor (String) async throws -> SearchResults
+    typealias Early = @MainActor (SearchResults) -> Void
+    @ObservationIgnored private let find: @MainActor (String, @escaping Early) async throws -> SearchResults
     @ObservationIgnored private let suggest: @MainActor (String) async throws -> [String]
     @ObservationIgnored private let onResults: @MainActor (SearchResults) -> Void
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let pause: UInt64
     @ObservationIgnored private let retries: [UInt64]     // a failed search is tried again by itself before anything is said
+    @ObservationIgnored private let later: UInt64         // and after that again and again, this far apart, until there is an answer
     @ObservationIgnored private var typed = ""
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var hints: Task<Void, Never>?
     @ObservationIgnored private var cache: [String: SearchResults] = [:]
     @ObservationIgnored private var order: [String] = []
 
-    init(defaults: UserDefaults = .standard, pauseMs: UInt64 = 220, retryMs: [UInt64] = [700, 2500],
-         find: @escaping @MainActor (String) async throws -> SearchResults,
+    convenience init(defaults: UserDefaults = .standard, pauseMs: UInt64 = 150, retryMs: [UInt64] = [500, 2000], laterMs: UInt64 = 4000,
+                     find: @escaping @MainActor (String) async throws -> SearchResults,
+                     suggest: @escaping @MainActor (String) async throws -> [String]) {
+        self.init(defaults: defaults, pauseMs: pauseMs, retryMs: retryMs, laterMs: laterMs, search: { q, _ in try await find(q) }, suggest: suggest)
+    }
+
+    /// `search` may hand over first results before it returns the complete ones.
+    init(defaults: UserDefaults = .standard, pauseMs: UInt64 = 150, retryMs: [UInt64] = [500, 2000], laterMs: UInt64 = 4000,
+         search: @escaping @MainActor (String, @escaping Early) async throws -> SearchResults,
          suggest: @escaping @MainActor (String) async throws -> [String],
          onResults: @escaping @MainActor (SearchResults) -> Void = { _ in }) {
         self.defaults = defaults
         self.pause = pauseMs * 1_000_000
         self.retries = retryMs.map { $0 * 1_000_000 }
-        self.find = find
+        self.later = max(1, laterMs) * 1_000_000
+        self.find = search
         self.suggest = suggest
         self.onResults = onResults
         recents = (defaults.string(forKey: Self.recentKey) ?? "").split(separator: "|").map(String.init)
@@ -75,25 +85,39 @@ final class SearchModel {
         work = Task {
             if wait > 0 { try? await Task.sleep(nanoseconds: wait) }
             if Task.isCancelled { return }
-            for wait in [0] + retries {
+            var tries = 0
+            while true {
+                let wait = tries == 0 ? 0 : tries <= retries.count ? retries[tries - 1] : later
                 if wait > 0 { try? await Task.sleep(nanoseconds: wait) }
                 if Task.isCancelled { return }
-                guard let found = try? await find(q) else { continue }
+                guard let found = try? await find(q, { [weak self] first in self?.preview(first, for: q) }) else {
+                    if Task.isCancelled { return }
+                    tries += 1
+                    if tries > retries.count, !failed { busy = false; failed = true }      // said, but not given up
+                    continue
+                }
                 store(found, for: q)
                 if Task.isCancelled { return }         // typing went on; the answer is kept for later
                 show(found, for: q)
                 return
             }
-            if Task.isCancelled { return }
-            busy = false
-            failed = true
         }
+    }
+
+    /// The first results, while the rest is on its way.
+    private func preview(_ r: SearchResults, for q: String) {
+        guard Self.key(q) == Self.key(typed), busy || failed, !r.isEmpty else { return }
+        results = r
+        resultsFor = q
+        failed = false
+        busy = true
     }
 
     private func show(_ r: SearchResults, for q: String) {
         results = r
         resultsFor = q
         busy = false
+        failed = false
         onResults(r)
     }
 

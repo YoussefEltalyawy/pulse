@@ -421,7 +421,7 @@ struct StationBuilder: View {
         guard !q.isEmpty else { found = []; return }
         try? await Task.sleep(nanoseconds: 300_000_000)
         if Task.isCancelled { return }
-        found = (try? await engine.get("/api/artists/search?q=\(EngineHost.enc(q))", as: [Coll].self)) ?? []
+        found = await engine.artists(q) ?? []
     }
 
     /// Each artist's top songs plus the radio of their first song, interleaved so no artist plays twice in a row.
@@ -430,7 +430,7 @@ struct StationBuilder: View {
         defer { starting = false }
         var lists: [[Track]] = []
         for a in chosen {
-            guard let page: PageData = try? await engine.get("/api/artist/\(EngineHost.enc(a.id))") else { continue }
+            guard let page = try? await Pages.shared.songs(a) else { continue }
             let own = (page.tracks ?? []).compactMap { Track($0) }
             var list = Array(own.prefix(5))
             if let seed = own.first, let r = try? await engine.radio(seed.id) { list += r.prefix(15) }

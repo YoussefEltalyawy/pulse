@@ -37,10 +37,10 @@ struct Coll: Codable, Identifiable, Hashable {
 }
 
 /// What the engine's search page call returns.
-struct RawFind: Decodable {
+struct RawFind: Decodable, Sendable {
     let top: Coll?
-    let songs: [RawTrack]
-    let artists: [Coll]
+    var songs: [RawTrack]
+    var artists: [Coll]
     let albums: [Coll]
     let playlists: [Coll]
 }
@@ -70,27 +70,27 @@ struct Discography: Decodable {
 }
 
 /// An album, playlist or artist page.
-struct PageData: Decodable {
+struct PageData: Codable, Sendable, Equatable {
     let kind: String?
     let title: String?
     let thumbnail: String?
     let subtitle: String?
     let meta: String?
     let tracks: [RawTrack]?
-    let albums: [Coll]?
-    let singles: [Coll]?
+    var albums: [Coll]?
+    var singles: [Coll]?
     let radioVideoId: String?
 }
 
-struct MoodItem: Decodable, Hashable {
+struct MoodItem: Codable, Sendable, Hashable {
     let title: String
     let params: String
 }
-struct MoodSection: Decodable, Hashable {
+struct MoodSection: Codable, Sendable, Hashable {
     let section: String
     let items: [MoodItem]
 }
-struct ExploreData: Decodable {
+struct ExploreData: Codable, Sendable {
     let newReleases: [Coll]
     let moods: [MoodSection]
 }
@@ -98,7 +98,7 @@ struct GenreData: Decodable {
     let songs: [RawTrack]
     let playlists: [Coll]
 }
-struct ChartsData: Decodable {
+struct ChartsData: Codable, Sendable {
     let playlists: [Coll]
     let artists: [Coll]
 }

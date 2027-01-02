@@ -133,6 +133,7 @@ jobs:
           shot search-typo 30 -pulse-search "kendrik not like us" -pulse-play
           shot search-under-load 24 -pulse-load -pulse-search "tommy" -pulse-then "frank ocean"
           shot artist 14 -pulse-artist UCaA0_e02nT85T8h3xMclMvA
+          shot artist-again 12 -pulse-artist UCaA0_e02nT85T8h3xMclMvA
           shot artist-by-name 14 -pulse-open "Tommy Gun"
           for f in shots/*.png; do          # readable from the log as well
             n=$(basename "$f" .png); sips -s format jpeg -s formatOptions 70 -Z 1100 "$f" --out "shots/$n.jpg" > /dev/null

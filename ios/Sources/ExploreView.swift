@@ -83,6 +83,7 @@ struct ExploreView: View {
             .autocorrectionDisabled()
             .onSubmit(of: .search) { model?.submit(query) }
             .onChange(of: query) { _, q in model?.type(q) }
+            .onChange(of: Reach.shared.online) { _, up in if up, model?.failed == true { model?.retry() } }
             .onChange(of: preferExplicit) { _, _ in model?.forgetResults() }
             .onChange(of: ytVideos) { _, _ in model?.forgetResults() }
             .onAppear { if model == nil { model = makeModel() } }
@@ -99,6 +100,7 @@ struct ExploreView: View {
             .navigationDestination(for: LFMAlbum.self) { LastFMAlbumScreen(album: $0) }
             .navigationDestination(for: LFMArtist.self) { LastFMArtistScreen(artist: $0) }
             .task(id: musicSource) { await load() }
+            .task(id: musicSource) { await loadCharts() }
             .task(id: topLocal) { await loadTop() }
         }
         .environment(\.navPath, $path)
@@ -157,15 +159,18 @@ struct ExploreView: View {
     private func makeModel() -> SearchModel {
         let eng = engine, pl = player
         return SearchModel(
-            find: { try await eng.find($0) },
-            suggest: { try await eng.get("/api/suggest?q=\(EngineHost.encValue($0))") },
+            search: { q, early in try await eng.find(q, early: early) },
+            suggest: { try await eng.suggest($0) },
             onResults: { r in
                 ArtistImages.shared.remember(r.artists)
                 ImageCache.shared.prefetch(r.songs.prefix(12).compactMap { $0.thumbnail.map { resized($0, 150) } }, maxPixels: 150)
-                let asked = r.songs.first?.id
+                let asked = r.songs.first?.id, page = r.top ?? r.artists.first
                 Task {                                             // once the results stay put, get the likeliest songs ready to play
                     try? await Task.sleep(nanoseconds: 500_000_000)
-                    if let now = self.model?.results?.songs.first?.id, now == asked { pl.prepare(r.songs) }
+                    if let now = self.model?.results?.songs.first?.id, now == asked {
+                        pl.prepare(r.songs)
+                        if let page { Pages.shared.prefetch(page) }        // and the page most likely to be opened
+                    }
                 }
             })
     }
@@ -208,8 +213,9 @@ struct ExploreView: View {
             }
             if m.failed {
                 VStack(spacing: 10) {
-                    Text("Couldn't reach YouTube Music.").font(.subheadline).foregroundStyle(Theme.muted)
-                    PillButton(title: "Try again", icon: "arrow.clockwise") { m.retry() }
+                    ProgressView()
+                    Text(Reach.shared.online ? "YouTube Music is slow to answer. Still trying…" : "You're offline. Results will appear once you're connected.")
+                        .font(.subheadline).foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(.horizontal, 20)
                 }
                 .frame(maxWidth: .infinity)
                 .homeRow(top: 16)
@@ -428,17 +434,20 @@ struct ExploreView: View {
     private func load() async {
         if lfm { return }
         do {
-            data = try await engine.get("/api/explore")
+            try await engine.kept("/api/explore") { data = $0 }
             error = nil
         } catch { self.error = "Explore failed: " + String(error.localizedDescription.prefix(160)) }
-        if let c: ChartsData = try? await engine.get("/api/charts?country=ZZ") { ArtistImages.shared.remember(c.artists); charts = c }
+    }
+    private func loadCharts() async {
+        if lfm { return }
+        try? await engine.kept("/api/charts?country=ZZ") { (c: ChartsData) in ArtistImages.shared.remember(c.artists); charts = c }
     }
 
     private func loadTop() async {
         if lfm { return }
         let loc = EngineHost.loc()
         let country = topLocal && !loc.isEmpty ? loc : "ZZ"
-        if let raw: [RawTrack] = try? await engine.get("/api/trending?country=\(country)") { top = raw.compactMap { Track($0) } }
+        try? await engine.kept("/api/trending?country=\(country)") { (raw: [RawTrack]) in top = raw.compactMap { Track($0) } }
     }
 }
 
@@ -555,17 +564,22 @@ struct CollectionScreen: View {
     @State private var found: Coll?                 // the artist, when the page was opened by name
     private var coll: Coll { found ?? asked }
     @State private var page: PageData?
-    @State private var disco: Discography?
+    @State private var complete = false
     @State private var error: String?
 
-    init(coll: Coll) { asked = coll }
+    init(coll: Coll) {
+        // an artist known only by name may have been looked up before, and a page seen before is there from the first frame
+        let known = coll.needsLookup ? ArtistImages.shared.knownArtist(coll.title) : nil
+        asked = known ?? coll
+        _page = State(initialValue: Pages.shared.saved(known ?? coll))
+    }
 
     /// An artist keeps the photo you tapped on; albums and playlists take the page's own cover.
     private var picture: String? {
         coll.kind == "artist" ? ArtistImages.shared.photo(coll) ?? page?.thumbnail : page?.thumbnail ?? coll.thumbnail
     }
-    private var albums: [Coll] { ExplicitPreference.albums(disco?.albums ?? page?.albums ?? []) }
-    private var singles: [Coll] { ExplicitPreference.albums(disco?.singles ?? page?.singles ?? []) }
+    private var albums: [Coll] { ExplicitPreference.albums(page?.albums ?? []) }
+    private var singles: [Coll] { ExplicitPreference.albums(page?.singles ?? []) }
 
     private var tracks: [Track] { (page?.tracks ?? []).compactMap { Track($0) } }
 
@@ -622,13 +636,13 @@ struct CollectionScreen: View {
                     Text(e).font(.footnote).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                     PillButton(title: "Try again", icon: "arrow.clockwise") { Task { await load() } }
                 }
-                if page == nil && error == nil { ProgressView() }
             }
             .frame(maxWidth: .infinity)
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
 
             if !list.isEmpty { SongList(tracks: list) }
+            if page == nil && error == nil { RowsPlaceholder(count: 5).homeRow() }
 
             releases("Albums", albums)
             releases("Singles & EPs", singles)
@@ -673,30 +687,54 @@ struct CollectionScreen: View {
         }
     }
 
+    /// Shows each part as it arrives, and keeps trying while the page is open.
     private func load() async {
-        guard page == nil || (coll.kind == "artist" && disco == nil) else { return }       // back from a page further on
-        let kind = ["album", "playlist", "artist"].contains(coll.kind) ? coll.kind : "playlist"
+        guard !complete else { return }                         // back from a page further on
+        #if DEBUG
+        let began = Date()
+        func note(_ what: String) { print("PULSE page +\(String(format: "%.2f", Date().timeIntervalSince(began)))s \(what)") }
+        #endif
         error = nil
-        if coll.needsLookup {
-            let eng = engine
-            guard let c = await ArtistImages.shared.artist(name: coll.title, search: { await eng.artists($0) }) else {
-                if !Task.isCancelled { error = ArtistImages.shared.hasNone(name: coll.title) ? "Couldn't find \(coll.title) on YouTube Music." : "Couldn't reach YouTube Music." }
+        for wait in [0, 1, 2, 4, 8, 8, 8, 8] as [UInt64] {
+            if wait > 0 { try? await Task.sleep(nanoseconds: wait * 1_000_000_000) }
+            if Task.isCancelled { return }
+            do {
+                if coll.needsLookup {
+                    let eng = engine
+                    guard let c = await ArtistImages.shared.artist(name: coll.title, search: { await eng.artists($0) }) else {
+                        if ArtistImages.shared.hasNone(name: coll.title) { error = "Couldn't find \(coll.title) on YouTube Music."; return }
+                        throw URLError(.cannotLoadFromNetwork)
+                    }
+                    found = c
+                    #if DEBUG
+                    note("photo")
+                    #endif
+                }
+                if coll.kind == "liked" { page = try await engine.get("/api/liked") } else {
+                    try await Pages.shared.open(coll) { p in
+                        let isFirst = page == nil
+                        if page != p { page = p }
+                        #if DEBUG
+                        note("\(p.title ?? "?"): \(p.tracks?.count ?? 0) songs, \(p.albums?.count ?? 0) albums, \(p.singles?.count ?? 0) singles, photo: \(picture != nil)")
+                        #endif
+                        if isFirst { player.prepare(Array(tracks.prefix(1))) }
+                    }
+                }
+                if Task.isCancelled { return }
+                error = nil
+                complete = true
+                let seen = Coll(kind: coll.kind, id: coll.id, title: page?.title ?? coll.title, subtitle: coll.subtitle, thumbnail: coll.thumbnail ?? page?.thumbnail)
+                ArtistImages.shared.remember(seen)
+                RecentPages.add(seen)
                 return
+            } catch CatalogueError.notFound {
+                error = "This page is no longer on YouTube Music."
+                return
+            } catch {
+                if Task.isCancelled { return }
+                if coll.kind == "liked" { self.error = "Couldn't open this: " + String(error.localizedDescription.prefix(140)) }
+                else if wait >= 2 { self.error = Reach.shared.online ? "YouTube Music is slow to answer. Still trying…" : "You're offline. This page will open once you're connected." }
             }
-            found = c
         }
-        do {
-            if page == nil { page = try await engine.get(coll.kind == "liked" ? "/api/liked" : "/api/\(kind)/\(EngineHost.enc(coll.id))") }
-            error = nil
-            #if DEBUG
-            print("PULSE page: \(page?.title ?? "?"), \(tracks.count) songs, photo: \(picture != nil)")
-            #endif
-            let seen = Coll(kind: coll.kind, id: coll.id, title: coll.title, subtitle: coll.subtitle, thumbnail: coll.thumbnail ?? page?.thumbnail)
-            ArtistImages.shared.remember(seen)
-            RecentPages.add(seen)
-            player.prepare(Array(tracks.prefix(1)))
-            // the page itself only has the first ten albums and singles; the complete lists follow
-            if kind == "artist", disco == nil { disco = try? await engine.get("/api/discography/\(EngineHost.enc(coll.id))") }
-        } catch { self.error = "Couldn't open this: " + String(error.localizedDescription.prefix(140)) }
     }
 }

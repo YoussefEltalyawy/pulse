@@ -92,7 +92,7 @@ struct TasteSheet: View {
     private func search() async {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return }
-        found = (try? await engine.get("/api/artists/search?q=\(EngineHost.enc(q))", as: [Coll].self)) ?? []
+        found = await engine.artists(q) ?? []
     }
 }
 
