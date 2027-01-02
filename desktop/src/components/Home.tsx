@@ -6,9 +6,11 @@ import type { NavRoute } from "../lib/nav";
 import type { PlaySource } from "../lib/player";
 import { usePulse } from "../lib/store";
 import type { Coll, Track } from "../lib/types";
+import { useTalyo } from "../lib/look";
 import { ClockIcon } from "./icons";
+import { TalyoHomeTop } from "./TalyoHome";
 import { Card, Chips, CollCard, collSource, Cover, EmptyState, Equalizer, LikedCover, Mosaic, PlayCircle, Shelf, SkeletonShelf, TrackCard, usePlaySource } from "./ui";
-import { CloudOff } from "lucide-react";
+import { CloudOff } from "./glyphs";
 
 interface HomeData {
   quick?: Track[];
@@ -136,6 +138,7 @@ const BASE = "#1f4650";
 export function HomeView() {
   const { prefs, likes, playlists, history, saved, plays, setRoute, session } = usePulse();
   const { home, pending, failed, retry } = useHome(history[0] ?? likes[0], useMemo(() => new Set(likes.map((t) => t.id)), [likes]));
+  const talyo = useTalyo();
   const [filter, setFilter] = useState<Filter>("all");
   const [tint, setTint] = useState(BASE);
 
@@ -202,6 +205,7 @@ export function HomeView() {
   return (
     <div className="main-scroll scroll home">
       <div className="home-tint" style={{ backgroundColor: tint }} />
+      {talyo && <TalyoHomeTop name={name} />}
       <div className="home-chips">
         <Chips options={[["all", "All"], ["you", "For you"], ["new", "New releases"], ["charts", "Charts"]]} value={filter} onChange={setFilter} />
       </div>

@@ -157,7 +157,7 @@ function NowPlaying({ t }: { t: Track }) {
     .slice(0, 5)
     .join("\n");
   return (
-    <div className="np">
+    <div className="np" style={{ "--tint": tint } as React.CSSProperties}>
       <Cover src={t.thumbnail} px={720} className="np-cover" key={t.id} />
       <div className="np-meta">
         <div>

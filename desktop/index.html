@@ -9,7 +9,13 @@
       html, body { margin: 0; height: 100%; background: #000; }
       #splash { position: fixed; inset: 0; display: grid; place-items: center; }
       #splash img { width: 88px; height: 88px; }
+      html[data-look="talyo"], html[data-look="talyo"] body { background: #0a1112; }
+      html[data-look="talyo"][data-theme="light"], html[data-look="talyo"][data-theme="light"] body { background: #e7e6de; }
     </style>
+    <script>
+      if (localStorage.getItem("pulse_look") === "talyo") document.documentElement.dataset.look = "talyo";
+      if (localStorage.getItem("pulse_theme") === "light") document.documentElement.dataset.theme = "light";
+    </script>
   </head>
   <body>
     <div id="splash"><img src="/icon.png" alt="" /></div>

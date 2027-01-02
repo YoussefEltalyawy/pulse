@@ -96,5 +96,13 @@ await step("album", async () => { await page.click('[aria-label="Now playing vie
 await sleep(3500);
 await shot("6-album");
 await page.click('[aria-label="Home"]').catch(() => {});
+await step("Talyo's theme", async () => {
+  await page.evaluate(() => { localStorage.pulse_look = "talyo"; location.reload(); });
+  await page.waitForSelector(".ty-row", { timeout: 20000 });
+  await page.click('.ty-row:has-text("Home")');
+  await page.waitForSelector(".ty-now", { timeout: 20000 });
+});
+await sleep(5000);
+await shot("7-talyo-home");
 app.kill();
 process.exit(0);

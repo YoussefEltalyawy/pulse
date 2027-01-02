@@ -1,9 +1,10 @@
 import React, { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Disc3, Link, ListEnd, ListStart, Radio, Trash2, User } from "lucide-react";
+import { Disc3, Link, ListEnd, ListStart, Radio, Trash2, User } from "./glyphs";
 import { artistIdOf, firstArtist } from "../lib/artists";
 import { fetchCollectionPage, fetchRadioQueue, resizeCover } from "../lib/engine";
 import { artistRoute } from "../lib/nav";
 import { player, usePlayer, type PlaySource } from "../lib/player";
+import { useTalyo } from "../lib/look";
 import { usePulse } from "../lib/store";
 import { notify } from "../lib/toast";
 import { formatClock, type Coll, type Track } from "../lib/types";
@@ -119,20 +120,32 @@ export function Equalizer() {
   );
 }
 
+const Sparks = () => (
+  <span className="sparks" aria-hidden>
+    {[0, 60, 120, 180, 240, 300].map((a) => (
+      <i key={a} style={{ "--a": `${a}deg` } as React.CSSProperties} />
+    ))}
+  </span>
+);
+
 /** Save to Liked Songs: a plus that turns into a filled check. */
 export function LikeButton({ t, size = 16, className = "" }: { t: Track; size?: number; className?: string }) {
   const { isLiked, toggleLike } = usePulse();
   const liked = isLiked(t.id);
+  const talyo = useTalyo();
+  const [burst, setBurst] = useState(false); // only a song liked just now celebrates
   return (
     <button
-      className={`icon-btn like ${liked ? "on" : ""} ${className}`}
+      className={`icon-btn like ${liked ? "on" : ""} ${className} ${burst && liked ? "burst" : ""}`}
       data-tip={liked ? "Remove from Liked Songs" : "Add to Liked Songs"}
       aria-label={liked ? "Remove from Liked Songs" : "Add to Liked Songs"}
       onClick={(e) => {
         e.stopPropagation();
+        setBurst(talyo && !liked);
         toggleLike(t);
       }}
     >
+      {burst && liked && <Sparks />}
       {liked ? <AddedIcon size={size} /> : <AddIcon size={size} />}
     </button>
   );

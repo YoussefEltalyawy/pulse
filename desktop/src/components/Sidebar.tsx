@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
-import { ListMusic, Pencil, Trash2 } from "lucide-react";
+import { ListMusic, Pencil, Trash2 } from "./glyphs";
 import { fetchCollectionPage } from "../lib/engine";
 import { routeKey, type NavRoute } from "../lib/nav";
 import { player, usePlayer } from "../lib/player";
@@ -9,9 +9,9 @@ import type { Track } from "../lib/types";
 import { ClockIcon, CloseIcon, DownloadedIcon, LibraryFilledIcon, LibraryIcon, PauseIcon, PinIcon, PlayIcon, PlusIcon, SearchIcon, SpeakerOnIcon } from "./icons";
 import { Cover, LikedCover, Mosaic, useMenu, type MenuItem } from "./ui";
 
-type Filter = "playlists" | "albums" | "artists" | "downloaded";
+export type Filter = "playlists" | "albums" | "artists" | "downloaded";
 
-interface Row {
+export interface Row {
   key: string;
   title: string;
   sub: string;
@@ -28,17 +28,12 @@ const songs = (n: number) => `${n} ${n === 1 ? "song" : "songs"}`;
 const MIN = 260;
 const MAX = 460;
 
-export function Sidebar({ width, setWidth }: { width: number; setWidth: (w: number) => void }) {
+/** Everything in the library, as rows for a sidebar, and how to play one of them. */
+export function useLibrary() {
   const p = usePulse();
   const { route, setRoute, playlists, likes, history, downloads, saved, createPlaylist } = p;
-  const openMenu = useMenu();
   const playingKey = usePlayer((s) => (s.playing ? s.source?.key : undefined));
   const sourceKey = usePlayer((s) => s.source?.key);
-  const [filter, setFilter] = useState<Filter | null>(null);
-  const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
-  const narrow = width < MIN;
-
   const rows: Row[] = useMemo(() => {
     const list: Row[] = [
       { key: "liked", title: "Liked Songs", sub: `Playlist • ${songs(likes.length)}`, art: <LikedCover />, route: { kind: "liked" }, pinned: true, kind: "playlists", load: async () => likes },
@@ -112,10 +107,6 @@ export function Sidebar({ width, setWidth }: { width: number; setWidth: (w: numb
     return list;
   }, [likes, history, downloads, playlists, saved, route]);
 
-  const q = query.trim().toLowerCase();
-  const shown = rows.filter((r) => (!filter || r.kind === filter) && (!q || r.title.toLowerCase().includes(q)));
-  const here = routeKey(route);
-
   const create = () => {
     const pl = createPlaylist(`My Playlist #${playlists.length + 1}`);
     setRoute({ kind: "playlist", id: pl.id });
@@ -127,6 +118,21 @@ export function Sidebar({ width, setWidth }: { width: number; setWidth: (w: numb
       .then((t) => (t.length ? player.playList(t, { key: r.key, title: r.title, route: r.route }) : notify("There's nothing to play here")))
       .catch(() => notify("Couldn't load this. Check your connection."));
   };
+  return { rows, create, play, playingKey, sourceKey };
+}
+
+export function Sidebar({ width, setWidth }: { width: number; setWidth: (w: number) => void }) {
+  const { route, setRoute, playlists } = usePulse();
+  const { rows, create, play, playingKey, sourceKey } = useLibrary();
+  const openMenu = useMenu();
+  const [filter, setFilter] = useState<Filter | null>(null);
+  const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const narrow = width < MIN;
+
+  const q = query.trim().toLowerCase();
+  const shown = rows.filter((r) => (!filter || r.kind === filter) && (!q || r.title.toLowerCase().includes(q)));
+  const here = routeKey(route);
 
   // drag the edge to resize; far enough in, only the covers stay
   const drag = useRef(false);

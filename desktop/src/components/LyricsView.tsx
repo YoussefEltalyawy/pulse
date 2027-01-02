@@ -27,7 +27,7 @@ export function LyricsView() {
   }, [active, following]);
 
   return (
-    <div className="lyrics-page scroll" ref={box} style={{ background: tint }} onWheel={() => lines && setFollowing(false)}>
+    <div className="lyrics-page scroll" ref={box} style={{ background: tint, "--tint": tint } as React.CSSProperties} onWheel={() => lines && setFollowing(false)}>
       <div className="lyrics">
         {!t ? (
           <p className="lyric-line active">Play a song to see its lyrics.</p>

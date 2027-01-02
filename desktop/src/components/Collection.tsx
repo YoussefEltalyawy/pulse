@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Disc3, ListEnd, ListPlus, Pencil, Trash2 } from "lucide-react";
+import { Disc3, ListEnd, ListPlus, Pencil, Trash2 } from "./glyphs";
 import { firstArtist } from "../lib/artists";
 import { fetchCollectionPage, fetchDiscography, peekCollection, type CollectionPage } from "../lib/engine";
 import { artistRoute, routeKey } from "../lib/nav";

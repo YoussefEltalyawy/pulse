@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Cloud, RefreshCw, Sparkles } from "lucide-react";
+import { Check, Cloud, RefreshCw, Sparkles } from "./glyphs";
 import { artistIdOf, firstArtist, useArtistPhoto } from "../lib/artists";
 import { fetchArtistMix, fetchGenre } from "../lib/engine";
+import { reveal, setLook, useLook, type Look } from "../lib/look";
 import { artistRoute } from "../lib/nav";
 import { player } from "../lib/player";
 import { usePulse } from "../lib/store";
@@ -202,8 +203,50 @@ function Row({ title, desc, children }: { title: string; desc?: string; children
   );
 }
 
+const LOOKS: Array<[Look, string, string]> = [
+  ["spotify", "Spotify", "Dark panels, covers up front"],
+  ["talyo", "Talyo's", "Soft glass, cream and serif titles"],
+];
+
+/** Each design as a small drawing of itself. */
+function LookPicker() {
+  const look = useLook();
+  return (
+    <div className="looks" role="radiogroup" aria-label="Theme">
+      {LOOKS.map(([id, name, about]) => (
+        <button key={id} role="radio" aria-checked={look === id} className={`look ${id} ${look === id ? "on" : ""}`} onClick={(e) => look !== id && reveal(() => setLook(id), e)}>
+          <span className="look-art" aria-hidden>
+            <span className="look-side">
+              <i /><i /><i /><i />
+            </span>
+            <span className="look-main">
+              <b />
+              <span>
+                <i /><i /><i />
+              </span>
+            </span>
+            <span className="look-bar">
+              <i />
+            </span>
+          </span>
+          <span className="look-name">
+            {name}
+            {look === id && <Check size={14} strokeWidth={3} />}
+          </span>
+          <span className="set-desc">{about}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function SettingsView() {
   const { prefs, updatePrefs, session, setAccountModalOpen, clearHistory, downloads, syncNow, syncStatus, syncError } = usePulse();
+  const talyo = useLook() === "talyo";
+  const appear = (theme: "dark" | "light", e: React.MouseEvent) => {
+    if (theme === prefs.theme) return;
+    talyo ? reveal(() => updatePrefs({ theme }), e) : updatePrefs({ theme });
+  };
   const totalBytes = downloads.reduce((s, d) => s + d.bytes, 0);
 
   return (
@@ -244,12 +287,14 @@ export function SettingsView() {
 
         <section className="set-section">
           <h2>Display</h2>
-          <Row title="Theme" desc="Synced across devices.">
+          <div className="set-title">Theme</div>
+          <LookPicker />
+          <Row title="Appearance" desc="Synced across devices.">
             <div className="seg">
-              <button className={prefs.theme === "dark" ? "on" : ""} onClick={() => updatePrefs({ theme: "dark" })}>
+              <button className={prefs.theme === "dark" ? "on" : ""} onClick={(e) => appear("dark", e)}>
                 Dark
               </button>
-              <button className={prefs.theme === "light" ? "on" : ""} onClick={() => updatePrefs({ theme: "light" })}>
+              <button className={prefs.theme === "light" ? "on" : ""} onClick={(e) => appear("light", e)}>
                 Light
               </button>
             </div>

@@ -8,13 +8,17 @@ import { PlayerBar } from "./components/PlayerBar";
 import { RightPanel } from "./components/RightPanel";
 import { MoodView, SearchView } from "./components/Search";
 import { Sidebar } from "./components/Sidebar";
+import { TalyoSidebar } from "./components/TalyoSidebar";
 import { TopBar } from "./components/TopBar";
 import { MenuProvider, Tooltips } from "./components/ui";
+import { useLight } from "./lib/light";
+import { useTalyo } from "./lib/look";
 import { routeKey } from "./lib/nav";
 import { usePlayer } from "./lib/player";
 import { PulseProvider, usePulse } from "./lib/store";
 import { FloatingScrollbar } from "./components/FloatingScrollbar";
 import { useToast } from "./lib/toast";
+import { useArtworkColor } from "./lib/useArtworkColor";
 
 const scrolls = new Map<string, number>();
 
@@ -70,10 +74,41 @@ function Title() {
   return null;
 }
 
+/** Talyo's theme: one surface, with the sidebar beside everything and the player floating over the page. */
+function TalyoShell() {
+  const t = usePlayer((s) => s.current);
+  const playing = usePlayer((s) => s.playing);
+  const tint = useArtworkColor(t?.thumbnail, "#0b5f68");
+  useLight();
+  return (
+    <div className={`app ty ${playing ? "playing" : ""}`} style={{ "--song": tint } as React.CSSProperties} onContextMenu={(e) => e.preventDefault()}>
+      <div className="ty-aura" aria-hidden>
+        <i />
+        <i />
+      </div>
+      <TalyoSidebar />
+      <div className="ty-stage">
+        <TopBar />
+        <div className="body">
+          <Main />
+          <RightPanel />
+        </div>
+        <PlayerBar />
+      </div>
+      <AccountModal />
+      <Toast />
+      <Tooltips />
+      <Title />
+    </div>
+  );
+}
+
 function Shell() {
   const [side, setSide] = useState(() => Number(localStorage.getItem("pulse_sidebar")) || 300);
   useEffect(() => localStorage.setItem("pulse_sidebar", String(side)), [side]);
   useEffect(() => document.getElementById("splash")?.remove(), []);
+  const talyo = useTalyo();
+  if (talyo) return <TalyoShell />;
   return (
     <div className="app" style={{ "--side": `${side}px` } as React.CSSProperties} onContextMenu={(e) => e.preventDefault()}>
       <TopBar />

@@ -86,6 +86,8 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
   const hasExplicit = (badges) => (badges || []).some((b) => b.icon_type === "MUSIC_EXPLICIT_BADGE" || /explicit/i.test(b.accessibility?.accessibility_data?.label || b.label || ""));
 
   /** A song or video from a search / playlist / album row (MusicResponsiveListItem). */
+  /** Albums carry the length in a column of its own, which the library overlooks. */
+  const lengthOf = (it) => [...(it.fixed_columns || []), ...(it.flex_columns || []).slice(1)].map((c) => T(c?.title).trim()).find((x) => /^(\d+:)?\d{1,2}:\d{2}$/.test(x)) ?? null;
   function trackFromList(it, fb = {}) {
     const id = it?.id || it?.video_id || it?.endpoint?.payload?.videoId;
     if (!id) return null;
@@ -110,7 +112,7 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
       artists, artistIds,
       album: it.album?.name ?? fb.album ?? null,
       albumId: it.album?.id ?? fb.albumId ?? null,
-      duration: it.duration?.text ?? null,
+      duration: it.duration?.text ?? lengthOf(it),
       thumbnail: last(it.thumbnails) ?? last(it.thumbnail?.contents) ?? fb.thumbnail ?? null,
       ...(it.item_type === "video" ? { video: true } : {}),
       ...(explicit ? { explicit: true } : {}),

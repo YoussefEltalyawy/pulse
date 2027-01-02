@@ -70,7 +70,7 @@ export function Hero({
   backdrop?: string | null;
 }) {
   return (
-    <header className={`hero ${backdrop ? "with-backdrop" : ""}`} style={{ backgroundColor: tint }}>
+    <header className={`hero ${backdrop ? "with-backdrop" : ""}`} style={{ backgroundColor: tint, "--tint": tint } as React.CSSProperties}>
       {backdrop && <div className="hero-backdrop" style={{ backgroundImage: `url("${backdrop}")` }} />}
       <div className="hero-shade" />
       {art && <div className="hero-art">{art}</div>}

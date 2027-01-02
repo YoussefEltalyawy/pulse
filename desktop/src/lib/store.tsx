@@ -115,7 +115,7 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
   const goForward = useCallback(() => setNav((p) => ({ ...p, index: Math.min(p.stack.length - 1, p.index + 1) })), []);
   const [searchQuery, setSearchQuery] = useState("");
   const [doc, setDoc] = useState<SyncDocument>(emptySyncDoc);
-  const [prefs, setPrefs] = useState<Preferences>(DEFAULT_PREFS);
+  const [prefs, setPrefs] = useState<Preferences>(() => ({ ...DEFAULT_PREFS, theme: localStorage.getItem("pulse_theme") === "light" ? "light" : "dark" }));
   const [session, setSession] = useState<SyncSession | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -139,6 +139,7 @@ export function PulseProvider({ children }: { children: React.ReactNode }) {
   // Apply theme + accent CSS variables
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", prefs.theme);
+    localStorage.setItem("pulse_theme", prefs.theme); // for index.html, before the settings file has been read
     document.documentElement.style.setProperty("--accent", prefs.accent);
   }, [prefs.theme, prefs.accent]);
 

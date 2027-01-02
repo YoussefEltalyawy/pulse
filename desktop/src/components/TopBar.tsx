@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { BarChart3, LogOut, RefreshCw, Settings, Sparkles, User } from "lucide-react";
+import { BarChart3, LogOut, RefreshCw, Settings, Sparkles, User } from "./glyphs";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useTalyo } from "../lib/look";
 import { usePulse } from "../lib/store";
 import { isTauri } from "../lib/tauriBridge";
 import { recentSearches, forgetSearch } from "../lib/searches";
@@ -32,12 +33,31 @@ function WindowButtons() {
 
 const SYNC_TEXT = { idle: "Synced", synced: "Synced with your iPhone", syncing: "Syncing…", offline: "Offline. Changes are sent later", expired: "Log in again to sync", error: "Sync problem. Click to try again" };
 
+/** The account's name, whether its sync needs attention, and its menu. */
+export function useAccount() {
+  const { setRoute, session, syncStatus, syncNow, logout, setAccountModalOpen, prefs } = usePulse();
+  const openMenu = useMenu();
+  const name = session?.user.displayName || prefs.userName || session?.user.email || "";
+  const accountMenu = (e: React.MouseEvent, above = false) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    openMenu(above ? { clientX: r.left, clientY: r.top - (session ? 246 : 148) } : { clientX: r.right - 220, clientY: r.bottom + 8 }, [
+      { label: session ? "Account and sync" : "Log in", icon: <User size={16} />, onClick: () => setAccountModalOpen(true) },
+      ...(session ? [{ label: "Sync now", icon: <RefreshCw size={16} />, onClick: () => void syncNow() }] : []),
+      { label: "Your stats", icon: <BarChart3 size={16} />, onClick: () => setRoute({ kind: "stats" }) },
+      { label: "Settings", icon: <Settings size={16} />, onClick: () => setRoute({ kind: "settings" }) },
+      ...(session ? [{ label: "d", divider: true }, { label: "Log out", icon: <LogOut size={16} />, onClick: () => void logout() }] : []),
+    ]);
+  };
+  const trouble = session && (syncStatus === "error" || syncStatus === "expired" || syncStatus === "offline");
+  return { name, trouble, accountMenu, status: session ? SYNC_TEXT[syncStatus] : "Not signed in" };
+}
+
 export function TopBar() {
-  const { route, setRoute, goBack, goForward, canGoBack, canGoForward, searchQuery, setSearchQuery, session, syncStatus, syncNow, logout, setAccountModalOpen, prefs } = usePulse();
+  const talyo = useTalyo();
+  const { route, setRoute, goBack, goForward, canGoBack, canGoForward, searchQuery, setSearchQuery, session, syncStatus, setAccountModalOpen } = usePulse();
   const input = useRef<HTMLInputElement>(null);
   const [focused, setFocused] = useState(false);
   const [recent, setRecent] = useState(recentSearches);
-  const openMenu = useMenu();
   const home = route.kind === "home";
 
   useEffect(() => {
@@ -63,18 +83,7 @@ export function TopBar() {
     };
   }, [goBack, goForward]);
 
-  const name = session?.user.displayName || prefs.userName || session?.user.email || "";
-  const accountMenu = (e: React.MouseEvent) => {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    openMenu({ clientX: r.right - 220, clientY: r.bottom + 8 }, [
-      { label: session ? "Account and sync" : "Log in", icon: <User size={16} />, onClick: () => setAccountModalOpen(true) },
-      ...(session ? [{ label: "Sync now", icon: <RefreshCw size={16} />, onClick: () => void syncNow() }] : []),
-      { label: "Your stats", icon: <BarChart3 size={16} />, onClick: () => setRoute({ kind: "stats" }) },
-      { label: "Settings", icon: <Settings size={16} />, onClick: () => setRoute({ kind: "settings" }) },
-      ...(session ? [{ label: "d", divider: true }, { label: "Log out", icon: <LogOut size={16} />, onClick: () => void logout() }] : []),
-    ]);
-  };
-  const trouble = session && (syncStatus === "error" || syncStatus === "expired" || syncStatus === "offline");
+  const { name, trouble, accountMenu } = useAccount();
   const showRecent = focused && !searchQuery && recent.length > 0;
 
   return (
@@ -89,17 +98,19 @@ export function TopBar() {
       </div>
 
       <div className="topbar-center" data-tauri-drag-region>
-        <button className={`home-btn ${home ? "active" : ""}`} onClick={() => setRoute({ kind: "home" })} aria-label="Home" data-tip="Home">
-          {home ? <HomeFilledIcon size={24} /> : <HomeIcon size={24} />}
-        </button>
+        {!talyo && (
+          <button className={`home-btn ${home ? "active" : ""}`} onClick={() => setRoute({ kind: "home" })} aria-label="Home" data-tip="Home">
+            {home ? <HomeFilledIcon size={24} /> : <HomeIcon size={24} />}
+          </button>
+        )}
         <div className={`search-pill ${focused ? "focused" : ""}`} onClick={() => input.current?.focus()}>
-          <SearchIcon size={24} className="search-icon" />
+          <SearchIcon size={talyo ? 16 : 24} className="search-icon" />
           <input
             ref={input}
             value={searchQuery}
             spellCheck={false}
             dir="auto"
-            placeholder="What do you want to play?"
+            placeholder={talyo ? "Search songs, artists, albums…" : "What do you want to play?"}
             aria-label="Search"
             onFocus={() => {
               setFocused(true);
@@ -122,24 +133,28 @@ export function TopBar() {
           />
           {searchQuery ? (
             <button className="search-clear" onClick={() => setSearchQuery("")} aria-label="Clear search">
-              <CloseIcon size={18} />
+              <CloseIcon size={talyo ? 14 : 18} />
             </button>
           ) : (
             <span className="kbd">Ctrl K</span>
           )}
-          <span className="search-divider" />
-          <button
-            className={`browse-btn ${route.kind === "search" && !searchQuery ? "active" : ""}`}
-            aria-label="Browse"
-            data-tip="Browse"
-            onClick={(e) => {
-              e.stopPropagation();
-              setSearchQuery("");
-              setRoute({ kind: "search" });
-            }}
-          >
-            <BrowseIcon size={24} />
-          </button>
+          {!talyo && (
+            <>
+              <span className="search-divider" />
+              <button
+                className={`browse-btn ${route.kind === "search" && !searchQuery ? "active" : ""}`}
+                aria-label="Browse"
+                data-tip="Browse"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSearchQuery("");
+                  setRoute({ kind: "search" });
+                }}
+              >
+                <BrowseIcon size={24} />
+              </button>
+            </>
+          )}
           {showRecent && (
             <div className="recent" onPointerDown={(e) => e.preventDefault()}>
               <div className="recent-head">Recent searches</div>
@@ -174,18 +189,22 @@ export function TopBar() {
       </div>
 
       <div className="topbar-right" data-tauri-drag-region>
-        <button className={`top-link ${route.kind === "mix" ? "active" : ""}`} onClick={() => setRoute({ kind: "mix" })}>
-          <Sparkles size={16} /> Mix
-        </button>
+        {!talyo && (
+          <button className={`top-link ${route.kind === "mix" ? "active" : ""}`} onClick={() => setRoute({ kind: "mix" })}>
+            <Sparkles size={16} /> Mix
+          </button>
+        )}
         {!session && (
           <button className="btn-white sm" onClick={() => setAccountModalOpen(true)}>
             Log in
           </button>
         )}
-        <button className="avatar-btn" onClick={accountMenu} aria-label="Account" data-tip={session ? `${name}\n${SYNC_TEXT[syncStatus]}` : name || "Account"}>
-          <span className="avatar">{(name || "P").slice(0, 1).toUpperCase()}</span>
-          {trouble && <span className="avatar-dot" />}
-        </button>
+        {!talyo && (
+          <button className="avatar-btn" onClick={accountMenu} aria-label="Account" data-tip={session ? `${name}\n${SYNC_TEXT[syncStatus]}` : name || "Account"}>
+            <span className="avatar">{(name || "P").slice(0, 1).toUpperCase()}</span>
+            {trouble && <span className="avatar-dot" />}
+          </button>
+        )}
         {isTauri() && <WindowButtons />}
       </div>
     </header>
