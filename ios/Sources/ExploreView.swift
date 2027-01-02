@@ -417,7 +417,7 @@ struct ExploreView: View {
                         Text(t.artist).font(.ar(t.artist, .caption)).foregroundStyle(Theme.muted).lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    if player.current == t && player.isPlaying { Image(systemName: "waveform").foregroundStyle(Theme.accent) }
+                    if player.isCurrent(t) { PlayingMark().foregroundStyle(Theme.accent) }
                 }
                 .padding(.horizontal, 20)
                 .contentShape(Rectangle())

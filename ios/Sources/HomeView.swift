@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// The wave on the current song: it moves while the song plays and stands still while it is paused or loading.
+struct PlayingMark: View {
+    @Environment(PlayerModel.self) private var player
+    var body: some View {
+        Image(systemName: "waveform").symbolEffect(.variableColor.iterative, options: .repeating, isActive: player.isPlaying)
+    }
+}
+
 struct TrackRow: View {
     let track: Track
     let playing: Bool
@@ -10,8 +18,7 @@ struct TrackRow: View {
                 .overlay {
                     if playing {
                         RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.black.opacity(0.35))
-                        Image(systemName: "waveform").font(.subheadline.weight(.bold)).foregroundStyle(.white)
-                            .symbolEffect(.variableColor.iterative, options: .repeating)
+                        PlayingMark().font(.subheadline.weight(.bold)).foregroundStyle(.white)
                     }
                 }
             VStack(alignment: .leading, spacing: 2) {
@@ -32,6 +39,7 @@ struct TrackRow: View {
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
+        .accessibilityAddTraits(playing ? .isSelected : [])
     }
 }
 
@@ -118,7 +126,7 @@ struct SongList: View {
 
     var body: some View {
         ForEach(tracks) { t in
-            TrackRow(track: t, playing: player.current == t && player.isPlaying, showsMenu: true)
+            TrackRow(track: t, playing: player.isCurrent(t), showsMenu: true)
                 .padding(.horizontal, 4)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -154,14 +162,14 @@ struct SongCard: View {
     var size: CGFloat = 150
 
     var body: some View {
-        let playing = player.current == track && player.isPlaying
+        let playing = player.isCurrent(track)
         VStack(alignment: .leading, spacing: 5) {
             Button { tap(); player.play(track, in: queue) } label: {
                 Cover(track: track, radius: 10, px: 450).frame(width: size, height: size)
                     .overlay {
                         if playing {
                             RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.35))
-                            Image(systemName: "waveform").font(.title2.weight(.bold)).foregroundStyle(.white)
+                            PlayingMark().font(.title2.weight(.bold)).foregroundStyle(.white)
                         }
                     }
                     .holdable(radius: 10)
@@ -170,6 +178,7 @@ struct SongCard: View {
             .contextMenu { TrackMenuItems(track: track) }
             .accessibilityLabel("\(track.title), \(track.artist)")
             .accessibilityIdentifier("card-\(track.id)")
+            .accessibilityAddTraits(playing ? .isSelected : [])
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title).font(.ar(track.title, .subheadline, .medium)).foregroundStyle(playing ? Theme.accent : Color.primary).lineLimit(1)

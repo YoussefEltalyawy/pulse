@@ -199,6 +199,18 @@ final class PlayerModel {
     var current: Track { queue.indices.contains(index) ? queue[index] : Self.nothing }
     var liked: Set<String> { lib.likedIDs }
 
+    /// The songs as they were tapped, by the id of the version that plays instead (the explicit one, or the song of a music video).
+    private var tappedAs: [String: Set<String>] = [:]
+    func plays(_ version: Track, insteadOf t: Track) {
+        tappedAs[version.id, default: []].formUnion((tappedAs[t.id] ?? []).union([t.id]))
+    }
+    /// This row's song is the one being played, whichever version of it that is and whatever cover the row shows.
+    func isCurrent(_ t: Track) -> Bool {
+        guard hasTrack else { return false }
+        let id = current.id
+        return t.id == id || tappedAs[id]?.contains(t.id) == true || (ExplicitPreference.enabled && explicitIndex.version(of: t.id)?.id == id)
+    }
+
     init() {
         // Never waited for: the audio system can take seconds to answer, and the app would stand still meanwhile.
         // It is switched on when a song starts, so opening Pulse doesn't stop what another app is playing.
@@ -571,6 +583,7 @@ final class PlayerModel {
             song = explicitStandIn(song) ?? song
         }
         guard song.id != t.id, !Task.isCancelled else { return t }
+        plays(song, insteadOf: t)                        // first, so the tapped row stays marked
         if queue.indices.contains(index), queue[index].id == t.id { queue[index] = song }
         playingTrack = song
         duration = Double(song.seconds)

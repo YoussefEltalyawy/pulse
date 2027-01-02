@@ -254,7 +254,7 @@ struct QuickPicksGrid: View {
     private func row(_ t: Track) -> some View {
         HStack(spacing: 12) {
             Cover(track: t, radius: 8, px: 150).frame(width: 48, height: 48)
-                .overlay { if player.current == t && player.isPlaying { Image(systemName: "waveform").foregroundStyle(.white) } }
+                .overlay { if player.isCurrent(t) { PlayingMark().foregroundStyle(.white) } }
             VStack(alignment: .leading, spacing: 2) {
                 Text(t.title).font(.ar(t.title, .subheadline, .semibold)).lineLimit(1)
                 Text(t.artist).font(.ar(t.artist, .caption)).foregroundStyle(Theme.muted).lineLimit(1)
