@@ -1,10 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { artistIdOf, firstArtist } from "../lib/artists";
 import type { LyricLine } from "../lib/engine";
 import { useLyrics } from "../lib/lyrics";
-import { artistRoute } from "../lib/nav";
 import { player, usePlayer, usePosition } from "../lib/player";
-import { usePulse } from "../lib/store";
 import { Cover } from "./ui";
 
 const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -125,7 +122,6 @@ function Synced({ lines: raw, source }: { lines: LyricLine[]; source?: string | 
 
 /** Lyrics in Talyo's theme, after Apple Music: one bright line in heavy type, the others stepping back from it. */
 export function TalyoLyrics() {
-  const { setRoute } = usePulse();
   const t = usePlayer((s) => s.current);
   const lyrics = useLyrics(t);
   const say = (text: string) => <div className="tl-lines tl-say"><p>{text}</p></div>;
@@ -134,15 +130,6 @@ export function TalyoLyrics() {
       <div className="tl-back" key={t?.thumbnail ?? ""} aria-hidden>
         {t && <Cover src={t.thumbnail} px={96} />}
       </div>
-      {t && (
-        <div className="tl-song">
-          <Cover src={t.thumbnail} px={640} />
-          <h2 dir="auto">{t.title}</h2>
-          <a dir="auto" className={artistIdOf(t) ? "" : "plain"} onClick={() => artistIdOf(t) && setRoute(artistRoute(artistIdOf(t)!, firstArtist(t)))}>
-            {t.artist}
-          </a>
-        </div>
-      )}
       {!t ? (
         say("Play a song to see its lyrics.")
       ) : lyrics === undefined ? (
