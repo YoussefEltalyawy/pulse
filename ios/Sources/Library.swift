@@ -6,7 +6,7 @@ struct Playlist: Identifiable, Codable, Equatable {
     var tracks: [Track]
 }
 
-private struct LibraryData: Codable {
+private struct LibraryData: Codable, Sendable {
     var likes: [Track]
     var history: [Track]
     var playlists: [Playlist]
@@ -121,7 +121,10 @@ final class Library {
     private static func collKey(_ c: Coll) -> String { "\(c.kind):\(c.id)" }
 
     /// `file` is only given by tests; the app keeps its library in Application Support.
+    private let atOnce: Bool                 // tests read the file straight back
+
     init(file override: URL? = nil) {
+        atOnce = override != nil
         if let o = override {
             file = o
         } else {
@@ -150,6 +153,9 @@ final class Library {
         dislikedIDs = Set(dislikes.map { $0.id })
     }
 
+    nonisolated private static let disk = DispatchQueue(label: "pulse.library", qos: .userInitiated)
+    nonisolated private static func write(_ d: LibraryData, to f: URL) { if let data = try? JSONEncoder().encode(d) { try? data.write(to: f, options: .atomic) } }
+
     private func save(notify: Bool = true) {
         likedIDs = Set(likes.map { $0.id })                      // keep the quick lookups in step with the lists
         dislikedIDs = Set(dislikes.map { $0.id })
@@ -160,7 +166,9 @@ final class Library {
             savedTs: savedTs, savedDel: savedDel, playlistTs: playlistTs, playlistDel: playlistDel,
             historyTs: historyTs
         )
-        if let data = try? JSONEncoder().encode(d) { try? data.write(to: file, options: .atomic) }
+        // Thousands of plays take a while to write, and this runs each time a song starts: in order, but not while you wait.
+        let f = file
+        if atOnce { Self.write(d, to: f) } else { Self.disk.async { Self.write(d, to: f) } }
         if notify { onMutation?() }
     }
 
