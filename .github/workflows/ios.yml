@@ -108,7 +108,7 @@ jobs:
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcodebuild test -project Pulse.xcodeproj -scheme Pulse \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" \
-            CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/test.log" 2>&1 || { grep -E "error:|✘|failed|crashed" "$RUNNER_TEMP/test.log" | head -60; tail -40 "$RUNNER_TEMP/test.log"; exit 1; }
+            SWIFT_OPTIMIZATION_LEVEL=-O CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/test.log" 2>&1 || { grep -E "error:|✘|failed|crashed" "$RUNNER_TEMP/test.log" | head -60; tail -40 "$RUNNER_TEMP/test.log"; exit 1; }
           grep -E "✔|✘|PULSE|TEST" "$RUNNER_TEMP/test.log" | tail -100
 
       # The real app against the real YouTube Music. It depends on YouTube answering a data centre, so it never fails the run.
@@ -124,7 +124,12 @@ jobs:
             local n=$1 w=$2; shift 2
             xcrun simctl terminate "$UDID" com.youssef.pulse || true
             xcrun simctl launch --console-pty "$UDID" com.youssef.pulse "$@" > "shots/$n.log" 2>&1 &
-            sleep "$w"
+            sleep 7
+            if ! grep -qE "PULSE (page|search)|page loaded" "shots/$n.log"; then    # still nothing: what is it waiting for?
+              echo "$n: quiet after 7 s"; uptime
+              sample "$(pgrep -nx Pulse)" 1 -mayDie 2>/dev/null | sed -n '/Call graph/,/Thread_.*[^1]$/p' | head -70 | cut -c1-170
+            fi
+            sleep "$((w - 7))"
             xcrun simctl io "$UDID" screenshot "shots/$n.png"
             grep PULSE "shots/$n.log" || echo "$n: no output"
           }

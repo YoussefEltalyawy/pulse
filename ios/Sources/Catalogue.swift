@@ -113,7 +113,14 @@ final class Catalogue: @unchecked Sendable {
             req.setValue(v, forHTTPHeaderField: k)
         }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        #if DEBUG && canImport(WebKit)
+        let began = Date()
+        #endif
         let (data, status) = try await exchange(req, n)
+        #if DEBUG && canImport(WebKit)
+        let heard = Date()
+        defer { Timeline.note("direct \(endpoint)\(n > 0 ? " try \(n + 1)" : "") \(status): network \(String(format: "%.2f", heard.timeIntervalSince(began)))s, reading \(String(format: "%.3f", Date().timeIntervalSince(heard)))s") }
+        #endif
         guard status == 200 else {
             drop(who)
             if status == 404 || status == 400 { throw CatalogueError.notFound }

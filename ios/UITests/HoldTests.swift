@@ -17,6 +17,11 @@ final class HoldTests: XCTestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
     }
 
+    /// Clear of the mini player, which would take the touch instead.
+    private func scrollToCards(_ app: XCUIApplication) {
+        for _ in 0..<4 where item("more-demo2", in: app).frame.maxY > app.frame.height * 0.8 { app.swipeUp(velocity: .slow); sleep(1) }
+    }
+
     private func hold(_ id: String, in app: XCUIApplication) {
         let e = item(id, in: app)
         XCTAssertTrue(e.waitForExistence(timeout: 60), "\(id) is not on Home")
@@ -30,9 +35,8 @@ final class HoldTests: XCTestCase {
     func testHoldingOneCardPlaysThatSong() {
         let app = home()
         XCTAssertTrue(item("pick-demo2", in: app).waitForExistence(timeout: 60))
-        if !item("card-demo2", in: app).isHittable { app.swipeUp(velocity: .slow) }
         picture("home")
-        if !item("card-demo2", in: app).isHittable { app.swipeUp(velocity: .slow) }
+        scrollToCards(app)
         hold("card-demo2", in: app)
         app.buttons["Play next"].tap()                     // with nothing playing yet, this song starts
         let title = item("playing-title", in: app)
@@ -44,7 +48,7 @@ final class HoldTests: XCTestCase {
     func testTappingOneCardAndItsMoreButton() {
         let app = home()
         XCTAssertTrue(item("pick-demo2", in: app).waitForExistence(timeout: 60))
-        if !item("more-demo2", in: app).isHittable { app.swipeUp(velocity: .slow) }
+        scrollToCards(app)
         item("card-demo2", in: app).tap()
         let title = item("playing-title", in: app)
         XCTAssertTrue(title.waitForExistence(timeout: 10))

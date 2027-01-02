@@ -178,6 +178,7 @@ struct SongCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { tap(); player.play(track, in: queue) }
+                .contextMenu { TrackMenuItems(track: track) }
                 .accessibilityHidden(true)
                 Menu { TrackMenuItems(track: track) } label: {
                     Image(systemName: "ellipsis").font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.7))

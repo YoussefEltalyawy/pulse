@@ -10,6 +10,7 @@ struct PulseApp: App {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-pulse-demo") {          // for the hold test: songs on Home without any network
             player.lib.clearHistory()
+            for t in player.lib.likes { _ = player.lib.toggleLike(t) }
             for n in (1...12).reversed() { player.lib.addHistory(Track(id: "demo\(n)", title: "Song \(n)", artist: "Artist \(n)", seconds: 200)) }
         }
         #endif

@@ -200,8 +200,9 @@ final class PlayerModel {
     var liked: Set<String> { lib.likedIDs }
 
     init() {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        // Never waited for: the audio system can take seconds to answer, and the app would stand still meanwhile.
+        // It is switched on when a song starts, so opening Pulse doesn't stop what another app is playing.
+        Self.audio(on: false)
 
         player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
             let s = t.seconds
@@ -233,6 +234,15 @@ final class PlayerModel {
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 30_000_000_000)     // well clear of the app's own start
             self?.upgradeExplicitVersions()
+        }
+    }
+
+    nonisolated private static let audioQueue = DispatchQueue(label: "pulse.audio", qos: .userInitiated)
+    nonisolated private static func audio(on: Bool) {
+        audioQueue.async {
+            let s = AVAudioSession.sharedInstance()
+            if s.category != .playback { try? s.setCategory(.playback, mode: .default) }
+            if on { try? s.setActive(true) }
         }
     }
 
@@ -329,6 +339,7 @@ final class PlayerModel {
         guard hasTrack else { return }
         if player.currentItem == nil { start(resume: true); return }
         if player.timeControlStatus == .paused {
+            Self.audio(on: true)
             if streamLoader != nil { Task { _ = await StreamServer.shared.port() } }      // iOS may have closed it during a long pause
             player.play()
         } else { player.pause() }
@@ -501,6 +512,7 @@ final class PlayerModel {
     // MARK: getting the audio
 
     private func start(resume: Bool = false) {
+        Self.audio(on: true)
         loadTask?.cancel()
         if !resume { resumeAt = 0 }
         hasTrack = true
