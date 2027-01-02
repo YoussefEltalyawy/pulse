@@ -308,6 +308,18 @@ export function SettingsView() {
               ))}
             </div>
           </Row>
+          {talyo && (
+            <Row title="Lyrics background" desc="Dynamic moves with the song, in the colours of its cover.">
+              <div className="seg">
+                <button className={prefs.liveLyrics ? "on" : ""} onClick={() => updatePrefs({ liveLyrics: true })}>
+                  Dynamic
+                </button>
+                <button className={prefs.liveLyrics ? "" : "on"} onClick={() => updatePrefs({ liveLyrics: false })}>
+                  Static
+                </button>
+              </div>
+            </Row>
+          )}
         </section>
 
         <section className="set-section">

@@ -17,7 +17,7 @@ for (const id of Object.keys(library.likes).slice(0, 6)) {
   const n = 8000 * 180, b = Buffer.alloc(44 + n, 128);
   b.write("RIFF", 0); b.writeUInt32LE(36 + n, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
   b.writeUInt32LE(8000, 24); b.writeUInt32LE(8000, 28); b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write("data", 36); b.writeUInt32LE(n, 40);
-  for (let i = 0; i < n; i++) b[44 + i] = 128 + Math.round(20 * Math.sin(i / 6));
+  for (let i = 0; i < n; i++) b[44 + i] = 128 + Math.round(6 * Math.sin(i / 6) + 60 * Math.exp(-(i % 4000) / 700) * Math.sin(i / 14)); // with a beat
   fs.writeFileSync(`${songs}/${id}.m4a`, b);
 }
 const app = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: args }, stdio: "inherit" });
@@ -104,5 +104,52 @@ await step("Talyo's theme", async () => {
 });
 await sleep(5000);
 await shot("7-talyo-home");
+await step("tooltips stay small and leave the page alone", async () => {
+  await page.hover('[aria-label="Sidebar"]');
+  await page.waitForSelector(".tooltip", { timeout: 3000 });
+  const [h, x] = await page.evaluate(() => [document.querySelector(".tooltip").offsetHeight, document.querySelector(".app").getBoundingClientRect().x + document.body.scrollLeft]);
+  if (h > 60 || x !== 0) throw new Error(`tooltip ${h}px high, page moved ${x}px`);
+});
+await step("playlist menu opens beside the menu", async () => {
+  await page.click('.ty-row:has-text("Liked Songs")');
+  await page.dblclick(".tt-row >> nth=0");
+  await heard();
+  await page.click(".tt-row >> nth=2", { button: "right" });
+  await page.hover('.menu-item:has-text("Add to playlist")');
+  await page.waitForSelector(".menu.sub", { timeout: 3000 });
+  await sleep(400);
+  await shot("8-talyo-menu");
+  await page.keyboard.press("Escape");
+});
+await step("dragging a song in the queue", async () => {
+  await page.click('[aria-label="Queue"]');
+  const rows = page.locator(".q-row[data-move]");
+  const names = () => page.$$eval(".q-row[data-move] .q-title", (e) => e.slice(0, 5).map((x) => x.textContent));
+  await rows.nth(3).waitFor({ timeout: 5000 });
+  await sleep(600);
+  const was = await names(), a = await rows.nth(0).boundingBox(), b = await rows.nth(2).boundingBox();
+  await page.mouse.move(a.x + 120, a.y + 26);
+  await page.mouse.down();
+  await page.mouse.move(a.x + 120, b.y + 36, { steps: 12 });
+  await sleep(300);
+  await shot("9-talyo-queue");
+  await page.mouse.up();
+  await sleep(500);
+  const is = await names();
+  if (is[2] !== was[0] || is[0] !== was[1]) throw new Error(`${was} became ${is}`);
+});
+await step("the lyrics' background moves with the sound", async () => {
+  await page.click('[aria-label="Lyrics"]');
+  await page.waitForSelector(".tl-back canvas.ready", { timeout: 10000 });
+  await sleep(2500);
+  await shot("10-talyo-lyrics");
+  const [low, high] = await page.evaluate(async () => {
+    const c = document.querySelector(".tl-back canvas"), o = [];
+    for (let i = 0; i < 60; i++) { o.push(Number(c.style.opacity)); await new Promise((r) => setTimeout(r, 50)); }
+    return [Math.min(...o), Math.max(...o)];
+  });
+  if (high - low < 0.02) throw new Error(`between ${low} and ${high}: it hears nothing`);
+  await heard(8000);
+});
 app.kill();
 process.exit(0);

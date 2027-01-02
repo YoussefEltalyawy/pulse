@@ -33,6 +33,7 @@ const DEFAULT_PREFS: Preferences = {
   autoplay: true,
   ytVideos: true,
   sponsorBlock: false,
+  liveLyrics: true,
 };
 
 export type { NavRoute } from "./nav";

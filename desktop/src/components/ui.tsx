@@ -274,57 +274,70 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-function MenuList({ x, y, items, onClose, nested }: MenuState & { onClose: () => void; nested?: boolean }) {
+/** `beside`: the menu this one belongs to, when it opens next to it. */
+function MenuList({ x, y, items, onClose, beside, onEnter }: MenuState & { onClose: () => void; beside?: DOMRect; onEnter?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
-  const [sub, setSub] = useState<{ idx: number; x: number; y: number } | null>(null);
+  const [sub, setSub] = useState<{ idx: number; y: number; beside: DOMRect } | null>(null);
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    const nx = x + r.width > window.innerWidth - 8 ? (nested ? x - r.width - 236 : window.innerWidth - r.width - 8) : x;
-    const ny = y + r.height > window.innerHeight - 8 ? Math.max(8, window.innerHeight - r.height - 8) : y;
-    setPos({ x: nx, y: ny });
-  }, [x, y, nested]);
+    const w = el.offsetWidth, h = el.offsetHeight;      // its real size, whatever its entrance does to it
+    let left = beside ? beside.right + 2 : x;
+    if (left + w > window.innerWidth - 8) left = beside ? beside.left - w - 2 : window.innerWidth - w - 8;
+    setPos({ x: Math.max(8, left), y: Math.max(8, Math.min(y, window.innerHeight - h - 8)) });
+  }, [x, y, beside, items]);
+
+  const show = (i: number, row: HTMLElement) => {
+    window.clearTimeout(timer.current);
+    const next = items[i].submenu ? { idx: i, y: row.getBoundingClientRect().top - 5, beside: ref.current!.getBoundingClientRect() } : null;
+    // the pointer may cross other rows on its way into the open one
+    if (sub && sub.idx !== i) timer.current = window.setTimeout(() => setSub(next), 160);
+    else if (!sub) setSub(next);
+  };
 
   return (
-    <div
-      ref={ref}
-      className="menu"
-      style={{ left: pos.x, top: pos.y }}
-      onPointerDown={(e) => e.stopPropagation()}
-      onContextMenu={(e) => e.preventDefault()}
-    >
-      {items.map((it, i) =>
-        it.divider ? (
-          <div key={`d${i}`} className="menu-divider" />
-        ) : (
-          <button
-            key={it.label}
-            className={`menu-item ${it.danger ? "danger" : ""} ${sub?.idx === i ? "open" : ""}`}
-            onMouseEnter={(e) => {
-              if (it.submenu) {
-                const r = e.currentTarget.getBoundingClientRect();
-                setSub({ idx: i, x: r.right + 2, y: r.top - 4 });
-              } else setSub(null);
-            }}
-            onClick={() => {
-              if (it.submenu) return;
-              it.onClick?.();
-              onClose();
-            }}
-          >
-            {it.icon && <span className="menu-icon">{it.icon}</span>}
-            <span className="menu-label">{it.label}</span>
-            {it.submenu && <RightIcon size={12} className="menu-chev" />}
-          </button>
-        )
-      )}
+    <>
+      <div
+        ref={ref}
+        className={`menu ${beside ? "sub" : ""}`}
+        style={{ left: pos.x, top: pos.y }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerEnter={onEnter}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <div className="menu-scroll scroll">
+          {items.map((it, i) =>
+            it.divider ? (
+              <div key={i} className="menu-divider" />
+            ) : (
+              <button
+                key={i}
+                className={`menu-item ${it.danger ? "danger" : ""} ${sub?.idx === i ? "open" : ""}`}
+                aria-haspopup={it.submenu ? "menu" : undefined}
+                onMouseEnter={(e) => show(i, e.currentTarget)}
+                onClick={(e) => {
+                  if (it.submenu) return show(i, e.currentTarget);
+                  it.onClick?.();
+                  onClose();
+                }}
+              >
+                {it.icon && <span className="menu-icon">{it.icon}</span>}
+                <span className="menu-label" dir="auto">{it.label}</span>
+                {it.submenu && <RightIcon size={12} className="menu-chev" />}
+              </button>
+            )
+          )}
+        </div>
+      </div>
+      {/* next to the menu rather than inside it, where it would be cut off at the menu's edge */}
       {sub && items[sub.idx]?.submenu && (
-        <MenuList x={sub.x} y={sub.y} items={items[sub.idx].submenu!} onClose={onClose} nested />
+        <MenuList key={sub.idx} x={0} y={sub.y} beside={sub.beside} items={items[sub.idx].submenu!} onClose={onClose} onEnter={() => window.clearTimeout(timer.current)} />
       )}
-    </div>
+    </>
   );
 }
 
@@ -717,8 +730,20 @@ export function CollCard({ c, hint }: { c: Coll; hint?: string }) {
   );
 }
 
-export function Shelf({ title, kicker, children, onShowAll, head }: { title: string; kicker?: string; children: React.ReactNode; onShowAll?: () => void; head?: React.ReactNode }) {
+/** Which way a choice last moved along its row, so what follows it can move the same way. */
+function useWay(at: number): "on" | "back" | undefined {
+  const last = useRef<{ at: number; way?: "on" | "back" }>({ at });
+  if (last.current.at !== at) last.current = { at, way: at > last.current.at ? "on" : "back" };
+  return last.current.way;
+}
+
+/** `swap`: which of several sets of cards is shown; changing it brings the new ones in from that side. */
+export function Shelf({ title, kicker, children, onShowAll, head, swap = 0 }: { title: string; kicker?: string; children: React.ReactNode; onShowAll?: () => void; head?: React.ReactNode; swap?: number }) {
   const row = useRef<HTMLDivElement>(null);
+  const way = useWay(swap);
+  useLayoutEffect(() => {
+    if (row.current) row.current.scrollLeft = 0;
+  }, [swap]);
   const [edges, setEdges] = useState({ left: false, right: false });
   const update = useCallback(() => {
     const el = row.current;
@@ -756,7 +781,7 @@ export function Shelf({ title, kicker, children, onShowAll, head }: { title: str
             <LeftIcon size={16} />
           </button>
         )}
-        <div className={`shelf-row ${edges.left ? "fade-left" : ""} ${edges.right ? "fade-right" : ""}`} ref={row} onScroll={update}>
+        <div className={`shelf-row ${edges.left ? "fade-left" : ""} ${edges.right ? "fade-right" : ""}`} data-way={way} ref={row} onScroll={update}>
           {children}
         </div>
         {edges.right && (
@@ -774,8 +799,9 @@ export function CardGrid({ children }: { children: React.ReactNode }) {
 }
 
 export function Chips<T extends string>({ options, value, onChange }: { options: Array<[T, string]>; value: T; onChange: (v: T) => void }) {
+  const way = useWay(options.findIndex(([k]) => k === value));
   return (
-    <div className="chips" role="tablist">
+    <div className="chips" role="tablist" data-way={way}>
       {options.map(([k, label]) => (
         <button key={k} role="tab" aria-selected={value === k} className={`chip ${value === k ? "active" : ""}`} onClick={() => onChange(k)}>
           {label}
@@ -880,7 +906,7 @@ export function Tooltips() {
     el.style.left = `${Math.max(half + 8, Math.min(window.innerWidth - half - 8, tip.x))}px`;
   }, [tip]);
   return tip ? (
-    <div ref={ref} className={`tooltip ${tip.side}`} style={{ left: tip.x, top: tip.y }}>
+    <div ref={ref} className={`tooltip at-${tip.side}`} style={{ left: tip.x, top: tip.y }}>
       {tip.text}
     </div>
   ) : null;

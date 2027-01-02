@@ -233,9 +233,9 @@ function ArtistBody({ data, coll, source }: { data: CollectionPage; coll: Coll; 
         </div>
       )}
       {(albums.length > 0 || singles.length > 0) && (
-        <Shelf key={kind} title="Discography" onShowAll={() => setRoute({ kind: "discography", coll })} head={<Chips options={kinds} value={kind} onChange={setKind} />}>
+        <Shelf swap={kinds.findIndex(([k]) => k === kind)} title="Discography" onShowAll={() => setRoute({ kind: "discography", coll })} head={<Chips options={kinds} value={kind} onChange={setKind} />}>
           {shown.map((c) => (
-            <CollCard key={c.id} c={c} />
+            <CollCard key={`${kind}${c.id}`} c={c} />
           ))}
         </Shelf>
       )}

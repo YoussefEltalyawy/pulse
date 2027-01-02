@@ -8,14 +8,16 @@ import { usePulse } from "../lib/store";
 import type { Track } from "../lib/types";
 import { useArtworkColor } from "../lib/useArtworkColor";
 import { CloseIcon, MoreIcon, NoteIcon, PauseIcon, PlayIcon } from "./icons";
+import { useReorder } from "./useReorder";
 import { Chips, Cover, LikeButton, useTrackMenu } from "./ui";
 
-function QueueRow({ t, onPlay, current, onRemove }: { t: Track; onPlay: () => void; current?: boolean; onRemove?: () => void }) {
+function QueueRow({ t, onPlay, current, onRemove, move }: { t: Track; onPlay: () => void; current?: boolean; onRemove?: () => void; move?: "queue" | "list" }) {
   const openMenu = useTrackMenu();
   const playing = usePlayer((s) => !!current && s.playing);
   return (
     <div
       className={`q-row ${current ? "current" : ""}`}
+      data-move={move}
       onDoubleClick={onPlay}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -64,6 +66,17 @@ function Queue() {
   const upcoming = usePlayer((s) => s.upcoming);
   const source = usePlayer((s) => s.source);
   const [tab, setTab] = useState<"queue" | "recent">("queue");
+  // the same song can wait more than once, so each is named by which of its copies it is
+  const copies = new Map<string, number>();
+  const named = (list: Track[]) =>
+    list.map((t) => {
+      const n = copies.get(t.id) ?? 0;
+      copies.set(t.id, n + 1);
+      return { t, key: `${t.id}-${n}` };
+    });
+  const waiting = named(queue);
+  const coming = named(upcoming.slice(0, 50));
+  const { box, onPointerDown } = useReorder([...waiting, ...coming].map((r) => r.key));
   return (
     <>
       <div className="queue-tabs">
@@ -79,30 +92,31 @@ function Queue() {
       ) : !current ? (
         <Empty />
       ) : (
-        <div className="queue">
+        <div className="queue" ref={box} onPointerDown={onPointerDown}>
           <h4>Now playing</h4>
           <QueueRow t={current} current onPlay={() => player.toggle()} />
-          {queue.length > 0 && (
-            <>
-              <div className="queue-head">
-                <h4>Next in queue</h4>
-                <button className="link-btn" onClick={() => player.clearQueue()}>
-                  Clear queue
-                </button>
-              </div>
-              {queue.map((t, i) => (
-                <QueueRow key={`${t.id}-${i}`} t={t} onPlay={() => player.jumpToQueued(i)} onRemove={() => player.removeFromQueue(i)} />
-              ))}
-            </>
-          )}
-          {upcoming.length > 0 && (
-            <>
-              <h4 dir="auto">{source ? `Next from: ${source.title}` : "Next up"}</h4>
-              {upcoming.slice(0, 50).map((t, i) => (
-                <QueueRow key={`${t.id}-${i}`} t={t} onPlay={() => player.jumpToUpcoming(i)} />
-              ))}
-            </>
-          )}
+          {/* one flat list of named rows, so a song dragged from one part to the other stays the same row */}
+          {[
+            ...(waiting.length
+              ? [
+                  <div className="queue-head" key="head">
+                    <h4>Next in queue</h4>
+                    <button className="link-btn" onClick={() => player.clearQueue()}>
+                      Clear queue
+                    </button>
+                  </div>,
+                ]
+              : []),
+            ...waiting.map(({ t, key }, i) => <QueueRow key={key} t={t} move="queue" onPlay={() => player.jumpToQueued(i)} onRemove={() => player.removeFromQueue(i)} />),
+            ...(coming.length
+              ? [
+                  <h4 dir="auto" key="rest" data-split={waiting.length ? "" : undefined}>
+                    {source ? `Next from: ${source.title}` : "Next up"}
+                  </h4>,
+                ]
+              : []),
+            ...coming.map(({ t, key }, i) => <QueueRow key={key} t={t} move="list" onPlay={() => player.jumpToUpcoming(i)} />),
+          ]}
         </div>
       )}
     </>

@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LyricLine } from "../lib/engine";
 import { useLyrics } from "../lib/lyrics";
 import { player, usePlayer, usePosition } from "../lib/player";
+import { usePulse } from "../lib/store";
+import { LiveCover } from "./LiveCover";
 import { Cover } from "./ui";
 
 const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -124,11 +126,12 @@ function Synced({ lines: raw, source }: { lines: LyricLine[]; source?: string | 
 export function TalyoLyrics() {
   const t = usePlayer((s) => s.current);
   const lyrics = useLyrics(t);
+  const live = usePulse().prefs.liveLyrics && !still();
   const say = (text: string) => <div className="tl-lines tl-say"><p>{text}</p></div>;
   return (
     <div className="tl">
-      <div className="tl-back" key={t?.thumbnail ?? ""} aria-hidden>
-        {t && <Cover src={t.thumbnail} px={96} />}
+      <div className={`tl-back ${live ? "live" : ""}`} key={t?.thumbnail ?? ""} aria-hidden>
+        {t && (live && t.thumbnail ? <LiveCover src={t.thumbnail} /> : <Cover src={t.thumbnail} px={96} />)}
       </div>
       {!t ? (
         say("Play a song to see its lyrics.")

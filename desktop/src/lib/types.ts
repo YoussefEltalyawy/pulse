@@ -97,6 +97,8 @@ export interface Preferences {
   autoplay: boolean;
   ytVideos: boolean;
   sponsorBlock: boolean;
+  /** The background of the lyrics moves with the song. Kept on this PC. */
+  liveLyrics: boolean;
 }
 
 export interface DownloadEntry {

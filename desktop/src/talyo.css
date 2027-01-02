@@ -134,6 +134,15 @@
   .ty-row-art { width: 20px; height: 20px; flex: none; display: grid; place-items: center; transition: scale 0.2s var(--spring); }
   .ty-row-art > :not(svg) { width: 20px; border-radius: 5px; }
   .ty-row-art.round > :not(svg) { border-radius: 50%; }
+  /* covers are there to be recognised */
+  .ty-row.pic { height: 40px; padding-left: 5px; gap: 9px; }
+  .pic .ty-row-art { width: 30px; height: 30px; }
+  .pic .ty-row-art > :not(svg) { width: 30px; border-radius: 7px; }
+  .pic .ty-row-art.round > :not(svg) { border-radius: 50%; }
+  .slim .ty-row.pic { height: 46px; padding: 0 1px; }
+  .slim .pic .ty-row-art { width: 38px; height: 38px; }
+  .slim .pic .ty-row-art > :not(svg) { width: 38px; border-radius: 9px; }
+  .slim .pic .ty-row-art.round > :not(svg) { border-radius: 50%; }
   .ty-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ty-row-end { position: relative; min-width: 20px; height: 22px; display: grid; place-items: center end; }
   .ty-row-end > * { grid-area: 1 / 1; transition: opacity 0.14s, scale 0.2s var(--spring); }
@@ -243,6 +252,9 @@
       background: linear-gradient(rgb(var(--fg) / 0.17), rgb(var(--fg) / 0.11)); box-shadow: inset 0 1px 0 rgb(var(--glass) / 0.2), inset 0 0 0 1px rgb(var(--glass) / 0.07), 0 2px 6px rgb(0 0 0 / 0.22);
       transition: left 0.3s var(--out), right 0.3s var(--out), top 0.3s var(--out), bottom 0.3s var(--out);
     }
+    /* the edge facing the pick goes first */
+    .chips[data-way="on"]::before { transition-duration: 0.4s, 0.22s, 0.3s, 0.3s; }
+    .chips[data-way="back"]::before { transition-duration: 0.22s, 0.4s, 0.3s, 0.3s; }
     &[data-theme="light"] :is(.chips, .seg)::before { background: #fff; box-shadow: var(--shadow-card); }
   }
   .wrap-chips .chips { border-radius: 20px; }
@@ -392,6 +404,17 @@
   /* ---------------- Shelves ---------------- */
   .shelf { margin-bottom: 26px; }
   .shelf-title, .section-h2 { font-size: 18px; font-weight: 640; letter-spacing: -0.018em; }
+  /* another set of cards: they follow the pick, one just after the other */
+  /* what is in the cards moves, not the cards: the row snaps to those and would chase them */
+  .shelf-row[data-way] > * > * { animation: ty-follow 0.42s var(--out) var(--late, 0s) backwards; }
+  .shelf-row[data-way="on"] { --from: 26px; }
+  .shelf-row[data-way="back"] { --from: -26px; }
+  .shelf-row > :nth-child(2) { --late: 0.03s; }
+  .shelf-row > :nth-child(3) { --late: 0.06s; }
+  .shelf-row > :nth-child(4) { --late: 0.09s; }
+  .shelf-row > :nth-child(5) { --late: 0.12s; }
+  .shelf-row > :nth-child(n + 6) { --late: 0.15s; }
+  @media (prefers-reduced-motion: reduce) { .shelf-row[data-way] > * > * { animation: none; } }
   .shelf-kicker { font-size: 12.5px; }
   .show-all { font-size: 13px; font-weight: 500; }
   .show-all:hover { color: var(--text); text-decoration: none; }
@@ -441,7 +464,7 @@
   .page-body-inner { padding: 0 32px; }
   .action-bar { gap: 8px; padding: 12px 0 20px; }
   .action-bar .play-circle { margin-right: 6px; }
-  .sticky-bar { height: 56px; margin-bottom: -56px; background: color-mix(in srgb, var(--canvas) 72%, transparent) !important; backdrop-filter: blur(24px) saturate(160%); box-shadow: 0 1px 0 var(--border); }
+  .sticky-bar { height: 56px; margin-bottom: -56px; background: color-mix(in srgb, var(--canvas) 95%, transparent) !important; backdrop-filter: blur(24px) saturate(160%); box-shadow: 0 1px 0 var(--border); }
   .sticky-content { padding: 0 32px; }
   .sticky-content .play-circle { scale: 0.75; margin-left: -6px; }
   .sticky-title { color: var(--text); font-size: 16px; font-weight: 640; }
@@ -487,6 +510,9 @@
   /* blurred small and then enlarged: the same picture for a fraction of the drawing */
   .tl-back { position: absolute; top: 50%; left: 50%; width: 20%; height: 20%; z-index: -1; translate: -50% -50%; scale: 7; filter: blur(30px) saturate(1.6) brightness(0.42); animation: ty-fade 0.9s both; }
   .tl-back .cover { width: 100%; height: 100%; border-radius: 0; }
+  .tl-back canvas { display: block; width: 100%; height: 100%; opacity: 0; }
+  .tl-back.live { inset: 0; width: auto; height: auto; translate: none; scale: none; filter: none; }
+  .tl-back.live canvas { transition: opacity 0.1s linear; }
   .tl-lines { position: relative; flex: 1; min-width: 0; padding: 30vh max(36px, 8cqw) 60vh; overflow-y: auto; scrollbar-width: none; -webkit-mask: linear-gradient(transparent, #000 13%, #000 72%, transparent); mask: linear-gradient(transparent, #000 13%, #000 72%, transparent); }
   .tl-lines::-webkit-scrollbar { display: none; }
   .tl-line, .tl-plain p, .tl-say p { font-size: clamp(28px, 4.1cqw, 50px); font-weight: 760; line-height: 1.2; letter-spacing: -0.028em; text-align: start; text-wrap: pretty; }
@@ -545,7 +571,6 @@
   /* ---------------- Floating things ---------------- */
   .menu, .modal, .tooltip, .toast { background: var(--floating); backdrop-filter: blur(32px) saturate(170%); box-shadow: var(--shadow-pop); color: var(--text); }
   .menu { position: fixed; padding: 5px; border-radius: 14px; animation: ty-menu 0.18s var(--out); }
-  .menu .menu { background: var(--solid); }
   .menu-item { min-height: 33px; padding: 0 10px; gap: 10px; border-radius: 9px; font-size: 13.5px; }
   .menu-item:hover, .menu-item.open { background: rgb(var(--fg) / 0.08); }
   .menu-divider { margin: 5px 10px; }
@@ -564,6 +589,7 @@
 @keyframes ty-drift { to { transform: translate(-16vw, 14vh) scale(1.18); } }
 @keyframes ty-page { from { opacity: 0; transform: translateY(7px); } }
 @keyframes ty-rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes ty-follow { from { opacity: 0; translate: var(--from) 0; } }
 @keyframes ty-fade { from { opacity: 0; } }
 @keyframes ty-pop { from { opacity: 0; transform: translateY(-5px) scale(0.975); } }
 @keyframes ty-menu { from { opacity: 0; transform: translateY(-6px); } }

@@ -38,6 +38,12 @@ export interface PlayerHost {
   notify: (message: string) => void;
 }
 
+/** A place among the songs to come: in the hand-made queue, or in the rest of the list. */
+export interface Place {
+  queued: boolean;
+  index: number;
+}
+
 const SAVED = "pulse_player";
 const ADDRESS_LIFE = 3600_000;
 const STALL_MS = 9000;
@@ -95,6 +101,8 @@ class Player {
   };
   get = () => this.state;
   time = () => this.position;
+  /** The sound itself, for what moves with it. */
+  element = () => this.audio;
 
   private set(patch: Partial<PlayerState>) {
     this.state = { ...this.state, ...patch };
@@ -240,6 +248,8 @@ class Player {
       return;
     }
     this.clear(old);
+    // asked for openly, so the lyrics page may listen along; a retry does without, in case that was the trouble
+    old.crossOrigin = this.attempts ? null : "anonymous";
     try {
       const src = await this.address(t, this.attempts);
       if (ticket !== this.ticket) return;
@@ -304,6 +314,8 @@ class Player {
     if (!t || !this.spare || this.spareFor === t.id || t.id === this.state.current?.id) return;
     this.spareFor = t.id;
     const spare = this.spare;
+    this.clear(spare);                                  // never a song that was next before the queue changed
+    spare.crossOrigin = "anonymous";
     void this.address(t, 0)
       .then((src) => {
         if (this.spareFor !== t.id || this.spare !== spare) return;
@@ -585,6 +597,38 @@ class Player {
   clearQueue() {
     this.set({ queue: [] });
     this.prepareNextSoon();
+    this.save();
+  }
+  /** Moves a song to another place among those to come, also between the hand-made queue and the list. */
+  move(from: Place, to: Place) {
+    const queue = [...this.state.queue];
+    const order = [...this.order];
+    const next = this.at + 1;
+    let n: number | undefined;
+    let t: Track | undefined;
+    if (from.queued) [t] = queue.splice(from.index, 1);
+    else {
+      [n] = order.splice(next + from.index, 1);
+      t = this.list[n];
+    }
+    if (!t) return;
+    if (to.queued) queue.splice(to.index, 0, t);
+    else {
+      if (n === undefined) {
+        this.list = [...this.list, t];
+        n = this.list.length - 1;
+      }
+      order.splice(next + to.index, 0, n);
+    }
+    this.order = order;
+    if (!this.state.shuffle) {                          // the new order is the list's own from now on
+      this.list = order.map((i) => this.list[i]);
+      this.order = order.map((_, i) => i);
+    }
+    this.set({ queue });
+    this.refreshUpcoming();
+    this.prepareNextSoon();
+    if (this.at >= this.order.length - 2) void this.extend();
     this.save();
   }
   /** Jumps to a song further down; the songs before it are passed over. */

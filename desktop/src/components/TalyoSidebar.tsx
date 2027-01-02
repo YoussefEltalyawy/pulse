@@ -90,7 +90,7 @@ export function TalyoSidebar() {
         key={r.key}
         role="button"
         tabIndex={0}
-        className={`ty-row ${sourceKey === r.key ? "source" : ""}`}
+        className={`ty-row ${OwnIcon ? "" : "pic"} ${sourceKey === r.key ? "source" : ""}`}
         data-on={here === r.key || undefined}
         data-tip={wide ? undefined : r.title}
         data-tip-side="right"
