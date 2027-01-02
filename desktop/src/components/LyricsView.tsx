@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useTalyo } from "../lib/look";
 import { useLyrics } from "../lib/lyrics";
 import { player, usePlayer, usePosition } from "../lib/player";
 import { useArtworkColor } from "../lib/useArtworkColor";
+import { TalyoLyrics } from "./TalyoLyrics";
+
+export function LyricsView() {
+  return useTalyo() ? <TalyoLyrics /> : <ClassicLyrics />;
+}
 
 /** The whole main area in the colour of the cover, with the sung line in white. */
-export function LyricsView() {
+function ClassicLyrics() {
   const t = usePlayer((s) => s.current);
   const tint = useArtworkColor(t?.thumbnail);
   const lyrics = useLyrics(t);
@@ -27,7 +33,7 @@ export function LyricsView() {
   }, [active, following]);
 
   return (
-    <div className="lyrics-page scroll" ref={box} style={{ background: tint, "--tint": tint } as React.CSSProperties} onWheel={() => lines && setFollowing(false)}>
+    <div className="lyrics-page scroll" ref={box} style={{ background: tint }} onWheel={() => lines && setFollowing(false)}>
       <div className="lyrics">
         {!t ? (
           <p className="lyric-line active">Play a song to see its lyrics.</p>
