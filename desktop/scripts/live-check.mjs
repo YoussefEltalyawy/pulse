@@ -110,6 +110,21 @@ await step("tooltips stay small and leave the page alone", async () => {
   const [h, x] = await page.evaluate(() => [document.querySelector(".tooltip").offsetHeight, document.querySelector(".app").getBoundingClientRect().x + document.body.scrollLeft]);
   if (h > 60 || x !== 0) throw new Error(`tooltip ${h}px high, page moved ${x}px`);
 });
+await step("search suggestions lie on top of the page", async () => {
+  await page.evaluate(() => localStorage.setItem("pulse_searches", JSON.stringify(["hases beik", "12:00", "awl kol"])));
+  await page.click(".search-pill input");
+  await page.waitForSelector(".recent", { timeout: 3000 });
+  await sleep(500);
+  const covered = await page.evaluate(() => {
+    const d = document.querySelector(".recent"), q = d.getBoundingClientRect();
+    let n = 0;
+    for (let x = q.left + 8; x < q.right - 8; x += 20) for (let y = q.top + 8; y < q.bottom - 8; y += 10) if (!d.contains(document.elementFromPoint(x, y))) n++;
+    return n;
+  });
+  await shot("7b-talyo-search");
+  await page.keyboard.press("Escape");
+  if (covered) throw new Error(`the page covers it in ${covered} places`);
+});
 await step("playlist menu opens beside the menu", async () => {
   await page.click('.ty-row:has-text("Liked Songs")');
   await page.dblclick(".tt-row >> nth=0");

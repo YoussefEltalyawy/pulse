@@ -1,6 +1,6 @@
 [package]
 name = "pulse-desktop"
-version = "3.2.1"
+version = "3.2.2"
 description = "Pulse — Fast native YouTube Music desktop client synced with iOS"
 authors = ["Youssef Eltalyawy"]
 edition = "2021"
