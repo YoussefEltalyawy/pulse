@@ -571,6 +571,7 @@
   /* ---------------- Floating things ---------------- */
   .menu, .modal, .tooltip, .toast { background: var(--floating); backdrop-filter: blur(32px) saturate(170%); box-shadow: var(--shadow-pop); color: var(--text); }
   .menu { position: fixed; padding: 5px; border-radius: 14px; animation: ty-menu 0.18s var(--out); }
+  .menu.sub { background: var(--solid); }
   .menu-item { min-height: 33px; padding: 0 10px; gap: 10px; border-radius: 9px; font-size: 13.5px; }
   .menu-item:hover, .menu-item.open { background: rgb(var(--fg) / 0.08); }
   .menu-divider { margin: 5px 10px; }
