@@ -64,6 +64,13 @@ struct CatalogueTests {
         #expect(Saved("p", in: base).read("other", as: [String: Int].self) == nil)
     }
 
+    @Test func answersAreReadWithoutTheirMenus() throws {
+        let d = try #require(J(Data(#"{"a":[1,-2.5,true,null,{"b":"x \"q\" \u00e9 \ud83d\ude00"}],"menu":{"b":"no"},"c":{"b":""},"e":{},"f":[]}"#.utf8)))
+        #expect(d.all("b").map(\.string) == ["x \"q\" é 😀", ""])
+        #expect(!d["a"][3].exists && d["a"].list.count == 5 && !d["menu"].exists)
+        for bad in ["", "<html>", "[1]", #"{"a":1"#, #"{"a" 1}"#, #"{"a":"x}"#, "{}x"] { #expect(J(Data(bad.utf8)) == nil) }
+    }
+
     @Test func titlesAreComparedWithoutDecoration() {
         #expect(Ranking.fold("  Déjà-Vu! ") == "deja vu")
         #expect(Ranking.fold("أنا غلطان") == Ranking.fold("انا غلطان"))

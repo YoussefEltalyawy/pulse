@@ -76,7 +76,7 @@ struct PageData: Codable, Sendable, Equatable {
     let thumbnail: String?
     let subtitle: String?
     let meta: String?
-    let tracks: [RawTrack]?
+    var tracks: [RawTrack]?
     var albums: [Coll]?
     var singles: [Coll]?
     let radioVideoId: String?

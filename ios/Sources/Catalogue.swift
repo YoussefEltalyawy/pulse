@@ -7,41 +7,6 @@ import FoundationNetworking
 // can answer the same questions, but it does everything on one thread, has to start up first, and iOS may end it at any
 // moment; it is now only the second way in. Nothing here touches the main thread.
 
-/// A JSON tree that can be walked without unwrapping at every step.
-struct J {
-    let v: Any?
-    init(_ v: Any?) { self.v = v }
-    #if canImport(ObjectiveC)                                   // reading the parsed objects as they are; turning each into a Swift dictionary is slow
-    private static func dict(_ n: Any?) -> NSDictionary? { n as? NSDictionary }
-    #else
-    private static func dict(_ n: Any?) -> [String: Any]? { n as? [String: Any] }
-    #endif
-    subscript(_ k: String) -> J { J(Self.dict(v)?[k]) }
-    subscript(_ i: Int) -> J { let a = v as? [Any]; return J(a.flatMap { $0.indices.contains(i) ? $0[i] : nil }) }
-    var list: [J] { (v as? [Any])?.map { J($0) } ?? [] }
-    var string: String? { v as? String }
-    var exists: Bool { v != nil && !(v is NSNull) }
-    /// The text of { runs: [{ text }] } or { simpleText }.
-    var text: String { self["runs"].exists ? self["runs"].list.compactMap { $0["text"].string }.joined() : self["simpleText"].string ?? "" }
-    /// The address of the largest picture.
-    var picture: String? { self["thumbnails"].list.last?["url"].string }
-    var browseId: String { self["navigationEndpoint"]["browseEndpoint"]["browseId"].string ?? "" }
-
-    private static let skipped: Set<String> = ["menu", "trackingParams", "responseContext", "frameworkUpdates"]       // large, and never needed
-    /// Every value stored under `key`, anywhere below, in order.
-    func all(_ key: String) -> [J] { var out: [J] = []; Self.walk(v, key, &out); return out }
-    private static func walk(_ n: Any?, _ key: String, _ out: inout [J]) {
-        if let a = n as? [Any] { for x in a { walk(x, key, &out) } }
-        else if let d = dict(n) {
-            if let hit = d[key] { out.append(J(hit)) }
-            for (k, x) in d {
-                guard let k = k as? String, k != key, !(x is String), !(x is NSNumber), !skipped.contains(k) else { continue }
-                walk(x, key, &out)
-            }
-        }
-    }
-}
-
 enum CatalogueError: LocalizedError {
     case refused(Int), unreadable, notFound
     var errorDescription: String? {
@@ -143,7 +108,8 @@ final class Catalogue: @unchecked Sendable {
         req.timeoutInterval = 12
         for (k, v) in ["Content-Type": "application/json", "X-Goog-Visitor-Id": who, "X-Youtube-Client-Name": "67", "X-Youtube-Client-Version": Self.version,
                        "Origin": "https://\(host)", "Referer": "https://\(host)/",
-                       "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"] {
+                       // a phone browser gets album and playlist pages without the songs' lengths
+                       "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"] {
             req.setValue(v, forHTTPHeaderField: k)
         }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -153,8 +119,8 @@ final class Catalogue: @unchecked Sendable {
             if status == 404 || status == 400 { throw CatalogueError.notFound }
             throw CatalogueError.refused(status)
         }
-        guard let tree = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw CatalogueError.unreadable }
-        return try read(J(tree))
+        guard let tree = J(data) else { throw CatalogueError.unreadable }
+        return try read(tree)
     }
 
     // MARK: rows
@@ -194,12 +160,14 @@ final class Catalogue: @unchecked Sendable {
         return (Double(n) ?? 0) * by
     }
 
-    static func row(_ x: J) -> Row? {
+    static func row(_ x: J) -> Row? { row(x, listed: false) }
+    /// listed: a song in a playlist or album, which belongs there whatever YouTube calls it (some songs are marked as podcasts).
+    static func row(_ x: J, listed: Bool) -> Row? {
         let cols = x["flexColumns"].list.map { $0["musicResponsiveListItemFlexColumnRenderer"]["text"] }
         guard let first = cols.first else { return nil }
-        let title = first.text, second = cols.count > 1 ? cols[1] : J(nil), runs = second["runs"].list
+        let title = first.words, second = cols.count > 1 ? cols[1] : J.none, runs = second["runs"].list
         guard !title.isEmpty else { return nil }
-        let all = parts(second.text), bid = x.browseId
+        let all = parts(second.words), bid = x.browseId
         let watch = x["overlay"].all("watchEndpoint").first ?? first["runs"][0]["navigationEndpoint"]["watchEndpoint"]
         let video = x["playlistItemData"]["videoId"].string ?? watch["videoId"].string
         let thumb = x["thumbnail"]["musicThumbnailRenderer"]["thumbnail"].picture
@@ -213,18 +181,18 @@ final class Catalogue: @unchecked Sendable {
         }
         if bid.hasPrefix("UC") { return kind == "artist" ? Row(type: "artist", coll: Coll(kind: "artist", id: bid, title: title, subtitle: "", thumbnail: thumb), artistIds: ids) : nil }
         if bid.hasPrefix("VL") { return Row(type: "playlist", coll: Coll(kind: "playlist", id: String(bid.dropFirst(2)), title: title, subtitle: rest.first ?? "", thumbnail: thumb), artistIds: ids) }
-        guard let video, bid.isEmpty, kind != "episode", kind != "podcast" else { return nil }
+        guard let video, bid.isEmpty, listed || (kind != "episode" && kind != "podcast") else { return nil }
         let form = watch["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"].string ?? ""
-        if form.contains("PODCAST") || (kind.isEmpty && isDate(rest.first ?? "")) { return nil }
+        if !listed, form.contains("PODCAST") || (kind.isEmpty && isDate(rest.first ?? "")) { return nil }
         let named = rest.first { !isLength($0) && count($0) == 0 } ?? ""
         let album = cols.dropFirst().lazy.flatMap { $0["runs"].list }.first { $0.browseId.hasPrefix("MPREb") }
-        let fixed = x["fixedColumns"].list.map { $0["musicResponsiveListItemFixedColumnRenderer"]["text"].text }
+        let fixed = x["fixedColumns"].list.map { $0["musicResponsiveListItemFixedColumnRenderer"]["text"].words }
         let isVideo = form.isEmpty ? kind == "video" : !form.hasSuffix("_ATV")
         let track = RawTrack(videoId: video, title: title,
                              artists: people.isEmpty ? names(named) : people.compactMap { $0["text"].string }, artistIds: ids,
                              album: album?["text"].string, albumId: album?.browseId, video: isVideo ? true : nil, explicit: hot ? true : nil,
                              duration: rest.first(where: isLength) ?? fixed.first(where: isLength), thumbnail: thumb)
-        return Row(type: "track", track: track, artistIds: ids, plays: max(cols.count > 2 ? count(cols[2].text) : 0, rest.map(count).max() ?? 0))
+        return Row(type: "track", track: track, artistIds: ids, plays: max(cols.count > 2 ? count(cols[2].words) : 0, rest.map(count).max() ?? 0))
     }
     /// "Mar 3, 2024", as podcast episodes have
     private static func isDate(_ s: String) -> Bool {
@@ -232,17 +200,16 @@ final class Catalogue: @unchecked Sendable {
         return p.count == 3 && p[0].count == 3 && p[1].hasSuffix(",") && isYear(String(p[2]))
     }
     private static func names(_ s: String) -> [String] { s.replacingOccurrences(of: " & ", with: ",").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
-    static func rows(_ d: J) -> [Row] { d.all("musicResponsiveListItemRenderer").compactMap(row) }
+    static func rows(_ d: J, listed: Bool = false) -> [Row] { d.all("musicResponsiveListItemRenderer").compactMap { row($0, listed: listed) } }
 
     /// The "Top result" card, in the same shape as a row.
     static func topCard(_ d: J) -> Row? {
-        guard let c = d.all("musicCardShelfRenderer").first, let run = c["title"]["runs"].list.first?.v else { return nil }
-        func col(_ runs: Any) -> [String: Any] { ["musicResponsiveListItemFlexColumnRenderer": ["text": ["runs": runs]]] }
-        var x: [String: Any] = ["flexColumns": [col([run]), col(c["subtitle"]["runs"].v ?? [Any]())]]
-        if J(run)["navigationEndpoint"]["browseEndpoint"].exists { x["navigationEndpoint"] = J(run)["navigationEndpoint"].v }
-        x["thumbnail"] = c["thumbnail"].v
-        x["badges"] = c["subtitleBadges"].v
-        return row(J(x))
+        guard let c = d.all("musicCardShelfRenderer").first, let run = c["title"]["runs"].list.first, let runNode = run.node else { return nil }
+        func col(_ runs: J) -> J.Node { J.object([("musicResponsiveListItemFlexColumnRenderer", c.made(J.object([("text", c.made(J.object([("runs", runs)])))])))]) }
+        let more = c["subtitle"]["runs"].exists ? c["subtitle"]["runs"] : c.made(.array([]))
+        var x = [("flexColumns", c.made(.array([col(c.made(.array([runNode]))), col(more)]))), ("thumbnail", c["thumbnail"]), ("badges", c["subtitleBadges"])]
+        if run["navigationEndpoint"]["browseEndpoint"].exists { x.append(("navigationEndpoint", run["navigationEndpoint"])) }
+        return row(c.made(J.object(x)))
     }
 
     // MARK: search
@@ -255,7 +222,7 @@ final class Catalogue: @unchecked Sendable {
 
     func suggest(_ q: String, loc: String = "") async throws -> [String] {
         try await ask("music/get_search_suggestions", ["input": q], loc: loc) { d in
-            Array(d.all("searchSuggestionRenderer").map { $0["suggestion"].text }.filter { !$0.isEmpty }.prefix(8))
+            Array(d.all("searchSuggestionRenderer").map { $0["suggestion"].words }.filter { !$0.isEmpty }.prefix(8))
         }
     }
 
@@ -320,7 +287,7 @@ final class Catalogue: @unchecked Sendable {
             var out: [String: RawTrack] = [:]
             for v in d.all("playlistPanelVideoRenderer") {
                 guard let id = v["videoId"].string else { continue }
-                let al = v["longBylineText"]["runs"].list.first { $0.browseId.hasPrefix("MPREb") }, len = v["lengthText"].text
+                let al = v["longBylineText"]["runs"].list.first { $0.browseId.hasPrefix("MPREb") }, len = v["lengthText"].words
                 out[id] = RawTrack(videoId: id, title: nil, artists: nil, artistIds: nil, album: al?["text"].string, albumId: al?.browseId, video: nil,
                                    explicit: Self.explicit(v["badges"]) ? true : nil, duration: len.isEmpty ? nil : len, thumbnail: nil)
             }
@@ -393,24 +360,24 @@ final class Catalogue: @unchecked Sendable {
 
     private static func release(_ x: J) -> Release? {
         guard x.browseId.hasPrefix("MPREb") else { return nil }
-        let p = parts(x["subtitle"].text)
+        let p = parts(x["subtitle"].words)
         let type = p.map { $0.lowercased() }.first { ["album", "single", "ep"].contains($0) } ?? ""
-        return Release(type: type, c: Coll(kind: "album", id: x.browseId, title: x["title"].text, subtitle: p.filter { $0.lowercased() != "album" }.joined(separator: " · "),
+        return Release(type: type, c: Coll(kind: "album", id: x.browseId, title: x["title"].words, subtitle: p.filter { $0.lowercased() != "album" }.joined(separator: " · "),
                                            thumbnail: x["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"].picture, explicit: explicit(x["subtitleBadges"]) ? true : nil))
     }
     private static func more(_ e: J) -> More? { e["browseId"].string.map { More(id: $0, params: e["params"].string) } }
 
     static func artistFirst(_ d: J, id: String) throws -> ArtistFirst {
-        let head = ["musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer", "musicHeaderRenderer"].map { d["header"][$0] }.first { $0.exists } ?? J(nil)
-        let name = head["title"].text
+        let head = ["musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer", "musicHeaderRenderer"].map { d["header"][$0] }.first { $0.exists } ?? J.none
+        let name = head["title"].words
         guard !name.isEmpty else { throw CatalogueError.notFound }
         let thumb = (head["thumbnail"].exists ? head["thumbnail"] : head["foregroundThumbnail"])["musicThumbnailRenderer"]["thumbnail"].picture
         let shelf = d.all("musicShelfRenderer").first
-        let tracks = (shelf.map { rows(J($0["contents"].v)) } ?? []).compactMap { $0.track?.filled(artists: [name], ids: [id], thumbnail: thumb) }
+        let tracks = (shelf.map { rows($0["contents"]) } ?? []).compactMap { $0.track?.filled(artists: [name], ids: [id], thumbnail: thumb) }
         func carousel(_ word: String) -> ([Release], More?) {
             for s in d.all("musicCarouselShelfRenderer") {
                 let h = s["header"]["musicCarouselShelfBasicHeaderRenderer"]
-                guard h["title"].text.lowercased().hasPrefix(word) else { continue }
+                guard h["title"].words.lowercased().hasPrefix(word) else { continue }
                 return (s["contents"].all("musicTwoRowItemRenderer").compactMap(release), more(h["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]["browseEndpoint"]))
             }
             return ([], nil)
@@ -505,39 +472,39 @@ final class Catalogue: @unchecked Sendable {
         }
     }
     private static func panelTrack(_ v: J) -> RawTrack? {
-        guard let id = v["videoId"].string, !v["title"].text.isEmpty else { return nil }
+        guard let id = v["videoId"].string, !v["title"].words.isEmpty else { return nil }
         let runs = v["longBylineText"]["runs"].list, people = runs.filter { $0.browseId.hasPrefix("UC") }, al = runs.first { $0.browseId.hasPrefix("MPREb") }
         let form = v["navigationEndpoint"]["watchEndpoint"]["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"].string ?? ""
-        let len = v["lengthText"].text
-        return RawTrack(videoId: id, title: v["title"].text, artists: people.isEmpty ? names(parts(v["longBylineText"].text).first ?? "") : people.compactMap { $0["text"].string },
+        let len = v["lengthText"].words
+        return RawTrack(videoId: id, title: v["title"].words, artists: people.isEmpty ? names(parts(v["longBylineText"].words).first ?? "") : people.compactMap { $0["text"].string },
                         artistIds: people.map { $0.browseId }, album: al?["text"].string, albumId: al?.browseId, video: form.isEmpty || form.hasSuffix("_ATV") ? nil : true,
                         explicit: explicit(v["badges"]) ? true : nil, duration: len.isEmpty ? nil : len, thumbnail: v["thumbnail"].picture)
     }
 
     func album(_ id: String, loc: String = "") async throws -> PageData {
         try await browse(id, loc: loc) { d in
-            guard let h = d.all("musicResponsiveHeaderRenderer").first, !h["title"].text.isEmpty else { throw CatalogueError.notFound }
-            let title = h["title"].text, thumb = h["thumbnail"]["musicThumbnailRenderer"]["thumbnail"].picture
+            guard let h = d.all("musicResponsiveHeaderRenderer").first, !h["title"].words.isEmpty else { throw CatalogueError.notFound }
+            let title = h["title"].words, thumb = h["thumbnail"]["musicThumbnailRenderer"]["thumbnail"].picture
             let line = h["straplineTextOne"], people = line["runs"].list.filter { $0.browseId.hasPrefix("UC") }
-            let names = (people.isEmpty ? [line.text] : people.compactMap { $0["text"].string }).filter { !$0.isEmpty }, ids = people.map { $0.browseId }
-            let year = Self.parts(h["subtitle"].text).first(where: Self.isYear)
-            let rows = Self.rows(J(d.all("musicShelfRenderer").first?["contents"].v))
+            let names = (people.isEmpty ? [line.words] : people.compactMap { $0["text"].string }).filter { !$0.isEmpty }, ids = people.map { $0.browseId }
+            let year = Self.parts(h["subtitle"].words).first(where: Self.isYear)
+            let rows = Self.rows(d.all("musicShelfRenderer").first?["contents"] ?? J.none, listed: true)
             return PageData(kind: "album", title: title, thumbnail: thumb, subtitle: names.joined(separator: ", "),
-                            meta: ([year].compactMap { $0 } + Self.parts(h["secondSubtitle"].text)).joined(separator: " · "),
+                            meta: ([year].compactMap { $0 } + Self.parts(h["secondSubtitle"].words)).joined(separator: " · "),
                             tracks: rows.compactMap { $0.track?.filled(artists: names, ids: ids, thumbnail: thumb, album: title, albumId: id) }, albums: nil, singles: nil, radioVideoId: nil)
         }
     }
 
     func playlist(_ id: String, loc: String = "") async throws -> PageData {
         try await browse(id.hasPrefix("VL") ? id : "VL" + id, loc: loc) { d in
-            guard let h = d.all("musicResponsiveHeaderRenderer").first ?? d.all("musicDetailHeaderRenderer").first, !h["title"].text.isEmpty else { throw CatalogueError.notFound }
+            guard let h = d.all("musicResponsiveHeaderRenderer").first ?? d.all("musicDetailHeaderRenderer").first, !h["title"].words.isEmpty else { throw CatalogueError.notFound }
             let thumb = h["thumbnail"].all("thumbnails").first.flatMap { $0.list.last?["url"].string }
             let shelf = d.all("musicPlaylistShelfRenderer").first ?? d.all("musicShelfRenderer").first
-            let tracks = Self.rows(J(shelf?["contents"].v)).compactMap { $0.track?.filled(artists: nil, ids: nil, thumbnail: thumb) }
+            let tracks = Self.rows(shelf?["contents"] ?? J.none, listed: true).compactMap { $0.track?.filled(artists: nil, ids: nil, thumbnail: thumb) }
             guard !tracks.isEmpty else { throw CatalogueError.unreadable }
-            let by = h["straplineTextOne"].text
-            return PageData(kind: "playlist", title: h["title"].text, thumbnail: thumb, subtitle: by.isEmpty ? h["facepile"]["avatarStackViewModel"]["text"]["content"].string ?? "" : by,
-                            meta: Self.parts(h["secondSubtitle"].text).first ?? "", tracks: tracks, albums: nil, singles: nil, radioVideoId: nil)
+            let by = h["straplineTextOne"].words
+            return PageData(kind: "playlist", title: h["title"].words, thumbnail: thumb, subtitle: by.isEmpty ? h["facepile"]["avatarStackViewModel"]["text"]["content"].string ?? "" : by,
+                            meta: Self.parts(h["secondSubtitle"].words).first ?? "", tracks: tracks, albums: nil, singles: nil, radioVideoId: nil)
         }
     }
 }
