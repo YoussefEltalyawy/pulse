@@ -272,7 +272,7 @@ struct ExploreView: View {
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted)
             }
             .padding(12)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .surface(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -309,7 +309,7 @@ struct ExploreView: View {
             Button { tap(); query = s; m.submit(s); hideKeyboard() } label: {
                 HStack(spacing: 14) {
                     Image(systemName: icon).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.muted).frame(width: 22)
-                    Text(s).font(.ar(s, .body)).foregroundStyle(Color.primary).lineLimit(1)
+                    Text(s).font(.ar(s, .body)).foregroundStyle(Theme.text).lineLimit(1)
                     Spacer(minLength: 8)
                 }
                 .padding(.leading, 20)
@@ -593,9 +593,9 @@ struct CollectionScreen: View {
                 .shadow(color: Color.black.opacity(0.35), radius: 24, y: 14)
                 .padding(.top, 6)
                 VStack(spacing: 3) {
-                    Text(page?.title ?? coll.title).font(.title2.bold()).multilineTextAlignment(.center)
+                    Text(page?.title ?? coll.title).font(.pageTitle(page?.title ?? coll.title)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
                     if let s = page?.subtitle ?? coll.subtitle, !s.isEmpty {
-                        Text(s).font(.title3).foregroundStyle(Theme.accent).multilineTextAlignment(.center).lineLimit(2)
+                        Text(s).font(.title3).foregroundStyle(Theme.ink).multilineTextAlignment(.center).lineLimit(2)
                     }
                     if let m = page?.meta, !m.isEmpty { Text(m).font(.caption).foregroundStyle(Theme.muted) }
                 }
@@ -626,7 +626,7 @@ struct CollectionScreen: View {
                             Button { player.addToQueue(list) } label: { Label("Add all to queue", systemImage: "text.append") }
                             Button { player.saveOffline(list) } label: { Label("Download all", systemImage: "arrow.down.circle") }
                         } label: {
-                            Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.primary)
+                            Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
                                 .frame(width: 42, height: 42).contentShape(Circle())
                         }
                         .glassCircle()

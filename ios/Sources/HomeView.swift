@@ -22,7 +22,7 @@ struct TrackRow: View {
                     }
                 }
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title).font(.ar(track.title, .body)).foregroundStyle(playing ? Theme.accent : Color.primary).lineLimit(1)
+                Text(track.title).font(.ar(track.title, .body)).foregroundStyle(playing ? Theme.ink : Theme.text).lineLimit(1)
                 HStack(spacing: 4) {
                     if track.video == true { Image(systemName: "play.rectangle.fill").font(.caption2) }
                     if track.explicit == true { ExplicitBadge() }
@@ -181,7 +181,7 @@ struct SongCard: View {
             .accessibilityAddTraits(playing ? .isSelected : [])
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).font(.ar(track.title, .subheadline, .medium)).foregroundStyle(playing ? Theme.accent : Color.primary).lineLimit(1)
+                    Text(track.title).font(.ar(track.title, .subheadline, .medium)).foregroundStyle(playing ? Theme.ink : Theme.text).lineLimit(1)
                     Text(track.artist).font(.ar(track.artist, .caption)).foregroundStyle(Theme.muted).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -435,9 +435,9 @@ struct HomeView: View {
                     } label: {
                         Text(moodNames[i]).font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14).padding(.vertical, 8)
-                            .background(mood == i ? Color.primary : Theme.surface, in: Capsule())
+                            .background(mood == i ? Theme.text : Theme.surface, in: Capsule())
                             .overlay(Capsule().strokeBorder(Color.primary.opacity(mood == i ? 0 : 0.1)))
-                            .foregroundStyle(mood == i ? Theme.bg : Color.primary)
+                            .foregroundStyle(mood == i ? Theme.bg : Theme.text)
                     }
                     .buttonStyle(.plain)
                 }
@@ -465,7 +465,7 @@ struct HomeView: View {
                 .buttonStyle(.plain)
         }
         .padding(14)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .surface(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .padding(.horizontal, 20)
     }
 

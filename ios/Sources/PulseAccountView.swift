@@ -72,7 +72,7 @@ struct PulseAccountView: View {
                 Spacer()
             }
             .padding(16)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .surface(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
             // Sync status card
             VStack(alignment: .leading, spacing: 12) {
@@ -135,7 +135,7 @@ struct PulseAccountView: View {
                 .padding(.top, 4)
             }
             .padding(16)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .surface(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
             // Synced library summary
             VStack(alignment: .leading, spacing: 10) {
@@ -150,7 +150,7 @@ struct PulseAccountView: View {
                 }
             }
             .padding(16)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .surface(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
             Button(role: .destructive) {
                 tap()
@@ -247,13 +247,13 @@ struct PulseAccountView: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .padding(12)
-                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .surface(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         Button("Test") {
                             Task { serverReachable = await sync.testHealth(urlString: serverURL) }
                         }
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 12).padding(.vertical, 12)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .surface(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .buttonStyle(.plain)
                     }
                 }
@@ -262,7 +262,7 @@ struct PulseAccountView: View {
                     TextField("Display name", text: $displayName)
                         .textContentType(.name)
                         .padding(12)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .surface(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
                 TextField("Email", text: $email)
@@ -271,12 +271,12 @@ struct PulseAccountView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .padding(12)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .surface(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 SecureField("Password (8+ characters)", text: $password)
                     .textContentType(mode == 1 ? .newPassword : .password)
                     .padding(12)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .surface(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
             if let err = errorText {

@@ -62,7 +62,7 @@ struct LibraryView: View {
                     }
                 } header: {
                     HStack {
-                        Text("Playlists").font(.title3.bold()).foregroundStyle(Color.primary).textCase(nil)
+                        Text("Playlists").font(.title3.bold()).foregroundStyle(Theme.text).textCase(nil)
                         Spacer()
                         Button { player.requestPlaylist(for: nil) } label: { Image(systemName: "plus.circle.fill").font(.title3) }
                     }
@@ -80,7 +80,7 @@ struct LibraryView: View {
                             for i in offsets { lib.toggleSaved(lib.saved[i]) }
                         }
                     } header: {
-                        Text("Saved").font(.title3.bold()).foregroundStyle(Color.primary).textCase(nil)
+                        Text("Saved").font(.title3.bold()).foregroundStyle(Theme.text).textCase(nil)
                     }
                 }
             }

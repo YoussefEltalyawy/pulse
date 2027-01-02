@@ -26,7 +26,7 @@ struct SignInSheet: View {
                         .font(.system(size: 38, weight: .bold, design: .monospaced))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 18)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .surface(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .textSelection(.enabled)
                     if let u = URL(string: i.url) {
                         Link(destination: u) {
@@ -35,7 +35,7 @@ struct SignInSheet: View {
                         }
                     }
                     Button { UIPasteboard.general.string = i.code; tap() } label: {
-                        Text("Copy the code").frame(maxWidth: .infinity).padding(.vertical, 12).background(Theme.surface, in: Capsule())
+                        Text("Copy the code").frame(maxWidth: .infinity).padding(.vertical, 12).surface(in: Capsule())
                     }
                     .buttonStyle(.plain)
                     HStack(spacing: 8) {

@@ -214,7 +214,7 @@ struct SpotifyImportView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .padding(13)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .surface(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                     if let error {
                         Text(error).font(.footnote).foregroundStyle(Color.red)

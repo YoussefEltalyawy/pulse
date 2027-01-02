@@ -235,16 +235,16 @@ struct AnalyticsView: View {
 
     private func cardHeader(_ title: String, navigable: Bool = false) -> some View {
         HStack {
-            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color.white.opacity(0.72)).lineLimit(1).minimumScaleFactor(0.8)
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Look.talyo ? Theme.muted : Color.white.opacity(0.72)).lineLimit(1).minimumScaleFactor(0.8)
             Spacer()
-            if navigable { Image(systemName: "chevron.right").font(.body.weight(.semibold)).foregroundStyle(Color.white.opacity(0.72)) }
+            if navigable { Image(systemName: "chevron.right").font(.body.weight(.semibold)).foregroundStyle(Look.talyo ? Theme.muted : Color.white.opacity(0.72)) }
         }
     }
 
     private func minutesCard(minutes: Int, plays: Int, streak: Int) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             cardHeader("Minutes listened")
-            Text("\(minutes)").font(.system(size: 54, weight: .heavy, design: .default)).minimumScaleFactor(0.55).lineLimit(1)
+            Text("\(minutes)").font(.system(size: 54, weight: Look.talyo ? .semibold : .heavy, design: Look.talyo ? .serif : .default)).foregroundStyle(Theme.text).minimumScaleFactor(0.55).lineLimit(1)
                 .padding(.top, 16)
             Text("\(plays) plays").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.75)
                 .padding(.top, 16)
@@ -256,7 +256,7 @@ struct AnalyticsView: View {
     private func smallStatCard(title: String, value: String, note: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             cardHeader(title)
-            Text(value).font(.system(size: 40, weight: .heavy, design: .default)).minimumScaleFactor(0.6).lineLimit(1)
+            Text(value).font(.system(size: 40, weight: Look.talyo ? .semibold : .heavy, design: Look.talyo ? .serif : .default)).foregroundStyle(Theme.text).minimumScaleFactor(0.6).lineLimit(1)
                 .padding(.top, 12)
             Text(note).font(.subheadline).foregroundStyle(Theme.muted)
                 .padding(.top, 8)
@@ -320,7 +320,8 @@ struct AnalyticsView: View {
                     Spacer()
                 }
                 .padding(12)
-                .background(Color(hex: "#242424"), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Look.talyo ? Theme.surface : Color(hex: "#242424"), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .litEdge(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
     }
@@ -329,7 +330,7 @@ struct AnalyticsView: View {
         VStack(alignment: .leading, spacing: 18) {
             Text("More insights").font(.title3.bold())
             weekChart(plays)
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            Rectangle().fill(Look.talyo ? Theme.text.opacity(0.09) : Color.white.opacity(0.08)).frame(height: 1)
             hourCard(plays)
         }
         .padding(16)
@@ -474,7 +475,7 @@ private func statsShareButton(_ text: String) -> some View {
         Image(systemName: "square.and.arrow.up")
             .font(.headline.weight(.semibold))
             .frame(width: 38, height: 38)
-            .background(Theme.surface, in: Circle())
+            .surface(in: Circle())
     }
     .buttonStyle(.plain)
 }
@@ -495,7 +496,7 @@ private struct TopSongsDetailView: View {
                         .font(.system(size: 34, weight: .heavy))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
+                Rectangle().fill(Look.talyo ? Theme.text.opacity(0.09) : Color.white.opacity(0.12)).frame(height: 1)
                 VStack(alignment: .leading, spacing: 24) {
                     ForEach(Array(songs.prefix(20).enumerated()), id: \.element.id) { i, song in
                         VStack(alignment: .leading, spacing: 7) {
@@ -564,7 +565,7 @@ private struct TopArtistsDetailView: View {
                         .font(.system(size: 34, weight: .heavy))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
+                Rectangle().fill(Look.talyo ? Theme.text.opacity(0.09) : Color.white.opacity(0.12)).frame(height: 1)
                 VStack(alignment: .leading, spacing: 26) {
                     ForEach(Array(artists.prefix(20).enumerated()), id: \.element.name) { i, artist in
                         PushLink(value: page(artist)) { HStack(spacing: 14) {
@@ -604,8 +605,11 @@ private struct TopArtistsDetailView: View {
 private struct SpotifyCard: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .background(Color(hex: "#242424"), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.035), lineWidth: 0.7))
+            .background {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Look.talyo ? Theme.surface : Color(hex: "#242424")).shadow(color: Theme.lift, radius: 5, y: 2)
+            }
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(Look.talyo ? 0 : 0.035), lineWidth: 0.7))
+            .litEdge(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 

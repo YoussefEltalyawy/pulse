@@ -10,7 +10,7 @@ struct AmbientBackground: View {
     var body: some View {
         ZStack {
             Theme.bg
-            RadialGradient(colors: [Theme.accent.opacity(scheme == .dark ? 0.10 : 0.07), .clear],
+            RadialGradient(colors: [Theme.accent.opacity(Look.talyo ? 0.06 : scheme == .dark ? 0.10 : 0.07), .clear],
                            center: UnitPoint(x: 0.1, y: -0.05), startRadius: 0, endRadius: 520)
             RadialGradient(colors: [Theme.accent.opacity(scheme == .dark ? 0.04 : 0.03), .clear],
                            center: UnitPoint(x: 1, y: 1), startRadius: 0, endRadius: 600)
@@ -31,7 +31,8 @@ extension View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return self
             .background(.ultraThinMaterial, in: shape)
-            .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
+            .overlay(shape.strokeBorder(Color.primary.opacity(Look.talyo ? 0 : 0.08), lineWidth: 0.6))
+            .litEdge(shape)
     }
 
     /// Liquid Glass in a shape (controls, floating bars, chips).
@@ -134,7 +135,7 @@ struct PlayShuffleBar: View {
             .glassCapsule(tint: Theme.accent, interactive: true)
             Button { tap(.medium); shuffle() } label: {
                 Label("Shuffle", systemImage: "shuffle").font(.headline).frame(maxWidth: .infinity).frame(height: 48)
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(Theme.ink)
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -218,5 +219,10 @@ extension Font {
         guard text.isArabic else { return .system(style, weight: weight) }
         let size = UIFont.preferredFont(forTextStyle: ArabicFont.uiStyle(style)).pointSize
         return .custom(ArabicFont.name(weight), size: size, relativeTo: style)
+    }
+
+    /// The name at the top of an album, artist or playlist page: a serif in Talyo's theme.
+    static func pageTitle(_ text: String) -> Font {
+        Look.talyo ? (text.isArabic ? .ar(text, .title2, .bold) : .system(.title2, design: .serif, weight: .semibold)) : .title2.bold()
     }
 }

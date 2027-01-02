@@ -7,12 +7,15 @@ struct PulseApp: App {
     init() {
         ArabicFont.register()
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20)      // covers stay cached between launches
+        Look.shared.follow(accent: UserDefaults.standard.string(forKey: "accent") ?? "#00c7d9")
+        Look.shared.dressTitles(launching: true)
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-pulse-demo") {          // for the hold test: songs on Home without any network
             player.lib.clearHistory()
             for t in player.lib.likes { _ = player.lib.toggleLike(t) }
             for n in (1...12).reversed() { player.lib.addHistory(Track(id: "demo\(n)", title: "Song \(n)", artist: "Artist \(n)", seconds: 200)) }
         }
+        if ProcessInfo.processInfo.arguments.contains("-pulse-showcase") { Showcase.fill(player.lib) }
         #endif
     }
     @State private var engine = EngineHost.shared
@@ -36,6 +39,7 @@ struct PulseApp: App {
                     sync.attach(library: player.lib)
                     if sync.isSignedIn { sync.startPolling() }
                 }
+                .onChange(of: accentHex) { _, hex in Look.shared.follow(accent: hex) }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         Lines.shared.wake()                      // the connection to YouTube is open before you ask for anything
@@ -54,7 +58,7 @@ struct RootView: View {
     @Environment(PulseAccountStore.self) private var sync
     @State private var showNow = false
     #if DEBUG
-    @State private var debugSettings = ProcessInfo.processInfo.arguments.contains("-pulse-open-settings")
+    @State private var debugSettings = ProcessInfo.processInfo.arguments.contains { $0 == "-pulse-open-settings" || $0 == "-pulse-open-appearance" }
     @State private var debugAccount = ProcessInfo.processInfo.arguments.contains("-pulse-open-account")
     #endif
     @State private var newName = ""
@@ -67,6 +71,14 @@ struct RootView: View {
         .environment(router)
         #if DEBUG
         .onAppear { if ProcessInfo.processInfo.arguments.contains(where: { ["-pulse-search", "-pulse-artist", "-pulse-open"].contains($0) }) { router.tab = TabRouter.search } }
+        .task {
+            let args = ProcessInfo.processInfo.arguments
+            if let i = args.firstIndex(of: "-pulse-tab"), i + 1 < args.count, let n = Int(args[i + 1]) { router.tab = n }
+            if args.contains("-pulse-flip") {                   // the other theme, changed while the app is open
+                try? await Task.sleep(nanoseconds: 9_000_000_000)
+                Look.shared.choose(talyo: !Look.talyo)
+            }
+        }
         #endif
         .task {                                        // once things are calm, the faces for the Stats tab
             try? await Task.sleep(nanoseconds: 6_000_000_000)

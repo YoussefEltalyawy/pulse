@@ -89,7 +89,7 @@ struct MiniControls: View {
             .accessibilityLabel("Next")
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Color.primary)
+        .foregroundStyle(Theme.text)
     }
 }
 

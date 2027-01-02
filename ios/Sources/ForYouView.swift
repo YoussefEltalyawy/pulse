@@ -127,7 +127,7 @@ struct CountryPicker: View {
                 }
             }
         }
-        .foregroundStyle(Color.primary)
+        .foregroundStyle(Theme.text)
         .scrollContentBackground(.hidden)
         .pulseBackground()
         .searchable(text: $query, prompt: "Search countries")

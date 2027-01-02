@@ -42,7 +42,7 @@ struct SectionHeader<Trailing: View>: View {
         HStack(alignment: .lastTextBaseline) {
             VStack(alignment: .leading, spacing: 0) {
                 if let s = subtitle { Text(s).font(.footnote).foregroundStyle(Theme.muted) }
-                Text(title).font(.title2.bold())
+                Text(title).font(.title2.bold()).foregroundStyle(Theme.text)
             }
             Spacer(minLength: 8)
             trailing()
@@ -161,12 +161,13 @@ struct JumpTile<Art: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             art().frame(width: 54, height: 54).clipped()
-            Text(title).font(.footnote.weight(.bold)).lineLimit(2).foregroundStyle(Color.primary)
+            Text(title).font(.footnote.weight(.bold)).lineLimit(2).foregroundStyle(Theme.text)
             Spacer(minLength: 4)
         }
         .frame(height: 54)
         .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .litEdge(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
     }
 }
@@ -176,8 +177,12 @@ struct SymbolArt: View {
     let symbol: String
     let colors: [Color]
     var body: some View {
-        LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-            .overlay { Image(systemName: symbol).font(.title3.weight(.bold)).foregroundStyle(.white) }
+        if Look.talyo {                                         // one calm tint instead of a gradient each
+            Theme.accent.opacity(0.17).overlay { Image(systemName: symbol).font(.title3.weight(.semibold)).foregroundStyle(Theme.ink) }
+        } else {
+            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                .overlay { Image(systemName: symbol).font(.title3.weight(.bold)).foregroundStyle(.white) }
+        }
     }
 }
 
@@ -256,7 +261,7 @@ struct QuickPicksGrid: View {
             Cover(track: t, radius: 8, px: 150).frame(width: 48, height: 48)
                 .overlay { if player.isCurrent(t) { PlayingMark().foregroundStyle(.white) } }
             VStack(alignment: .leading, spacing: 2) {
-                Text(t.title).font(.ar(t.title, .subheadline, .semibold)).lineLimit(1)
+                Text(t.title).font(.ar(t.title, .subheadline, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                 Text(t.artist).font(.ar(t.artist, .caption)).foregroundStyle(Theme.muted).lineLimit(1)
             }
             Spacer(minLength: 0)

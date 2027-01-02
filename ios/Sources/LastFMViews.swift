@@ -152,7 +152,7 @@ private struct PlayShuffle: View {
                 }
                 Button { tap(); let s = tracks.shuffled(); player.play(s[0], in: s) } label: {
                     Label("Shuffle", systemImage: "shuffle").font(.subheadline.weight(.bold)).padding(.horizontal, 22).padding(.vertical, 11)
-                        .background(Theme.surface, in: Capsule())
+                        .surface(in: Capsule())
                 }
             }
             .buttonStyle(.plain)
@@ -175,7 +175,7 @@ struct LastFMExplore: View {
         }
         .font(.subheadline.weight(.semibold))
         .padding(.horizontal, 14).padding(.vertical, 9)
-        .background(Theme.surface, in: Capsule())
+        .surface(in: Capsule())
         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1)))
     }
 
@@ -368,7 +368,7 @@ struct LastFMArtistScreen: View {
                     Button { tap(); player.startRadio(first) } label: {
                         Label("Start radio", systemImage: "dot.radiowaves.left.and.right").font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 18).padding(.vertical, 9)
-                            .background(Theme.surface, in: Capsule())
+                            .surface(in: Capsule())
                             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1)))
                     }
                     .buttonStyle(.plain)
@@ -427,7 +427,7 @@ struct LastFMSetupNote: View {
             SettingsButton()
         }
         .padding(14)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .surface(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .padding(.horizontal, 20)
     }
 }

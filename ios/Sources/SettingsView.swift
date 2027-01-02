@@ -70,7 +70,9 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var player = player
         NavigationStack {
+            ScrollViewReader { page in
             Form {
+                Group {
                 Section {
                     Button { showPulseAccount = true } label: {
                         HStack(spacing: 12) {
@@ -83,7 +85,7 @@ struct SettingsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(sync.isSignedIn ? (sync.user?.displayName.isEmpty == false ? sync.user!.displayName : (sync.user?.email ?? "Pulse Account")) : "Sign in or create Pulse Account")
                                     .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Color.primary)
+                                    .foregroundStyle(Theme.text)
                                 Text(sync.isSignedIn ? (sync.lastSyncedAt.map { "Synced \($0.formatted(.relative(presentation: .named)))" } ?? "Connected") : "Sync likes, playlists, stats & settings with Windows")
                                     .font(.caption)
                                     .foregroundStyle(Theme.muted)
@@ -155,7 +157,7 @@ struct SettingsView: View {
 
                 Section {
                     Button { showTaste = true } label: { LabeledContent("Improve your recommendations", value: tasteSummary) }
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(Theme.text)
                     Toggle("Global content", isOn: $global)
                     NavigationLink { CountryPicker() } label: { LabeledContent("Location", value: locationSummary) }
                 } header: {
@@ -200,8 +202,9 @@ struct SettingsView: View {
                     Text("Optional. Shows your YouTube Music home and liked songs, and gives the app another way in when YouTube refuses to play for anonymous apps. " + SignInSheet.risk)
                 }
 
-                Section("Appearance") {
-                    Picker("Theme", selection: $theme) {
+                Section {
+                    LookPicker()
+                    Picker("Light or dark", selection: $theme) {
                         Text("Dark").tag(0)
                         Text("Light").tag(1)
                         Text("Auto").tag(2)
@@ -228,7 +231,12 @@ struct SettingsView: View {
                     }
                     .padding(.vertical, 6)
                     ColorPicker("Custom accent colour", selection: customAccent, supportsOpacity: false)
+                } header: {
+                    Text("Appearance")
+                } footer: {
+                    Text("Talyo's theme changes the colours, the edges of cards and the lettering of titles. Everything stays where it is.")
                 }
+                .id("appearance")
 
                 Section {
                     ForEach(homeSections, id: \.id) { s in
@@ -259,16 +267,26 @@ struct SettingsView: View {
                             checking = false
                         }
                     } label: { LabeledContent("Connection check", value: checking ? "Running…" : "Run") }
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(Theme.text)
                     Button {
                         Task { report = ("Reset connection", await engine.resetConnection()) }
                     } label: { LabeledContent("Reset connection", value: "Reset") }
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(Theme.text)
                 } header: {
                     Text("About")
                 } footer: {
                     Text("Connection check shows your phone's network addresses and whether YouTube accepts a test stream; handy if songs don't start. Reset clears saved cookies and starts a fresh YouTube session. Songs are found and streamed with the same YouTube engine as the web app, running inside this app. Everything you save stays on this phone.")
                 }
+                }
+                .listRowBackground(Look.talyo ? Theme.talyoSolid : nil)
+            }
+            #if DEBUG
+            .task {                                             // for screenshots
+                guard ProcessInfo.processInfo.arguments.contains("-pulse-open-appearance") else { return }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                page.scrollTo("appearance", anchor: .top)
+            }
+            #endif
             }
             .scrollContentBackground(.hidden)
             .pulseBackground()

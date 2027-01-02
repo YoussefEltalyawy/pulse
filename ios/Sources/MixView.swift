@@ -110,13 +110,13 @@ struct MixView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("YOUR MIX").font(.caption.weight(.heavy)).tracking(1.4).opacity(0.85)
                 Spacer(minLength: 40)
-                Text(mixName).font(.title3.weight(.heavy)).lineLimit(2).frame(maxWidth: 220, alignment: .leading)
+                Text(mixName).font(Look.talyo ? .system(.title3, design: .serif, weight: .semibold) : .title3.weight(.heavy)).lineLimit(2).frame(maxWidth: 220, alignment: .leading)
                 Text(songs.isEmpty ? "Finding songs…" : "\(songs.count) songs, blended and shuffled").font(.footnote).opacity(0.85)
                 HStack(spacing: 10) {
                     Button { tap(); play(songs) } label: {
                         Label("Play", systemImage: "play.fill").font(.subheadline.weight(.bold))
                             .padding(.horizontal, 20).padding(.vertical, 10)
-                            .background(.white, in: Capsule()).foregroundStyle(Color.black)
+                            .background(Look.talyo ? Theme.accent : .white, in: Capsule()).foregroundStyle(Color.black)
                     }
                     circleButton("shuffle", "Shuffle") { play(songs.shuffled()) }
                     circleButton("dot.radiowaves.left.and.right", "Start radio") {
@@ -138,17 +138,22 @@ struct MixView: View {
             .frame(width: 74, height: 74)
         }
         .padding(18)
-        .foregroundStyle(.white)
-        .background(
-            LinearGradient(colors: [Theme.accent, Color(red: 0.49, green: 0.23, blue: 0.93), Color(red: 0.16, green: 0.06, blue: 0.35)], startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
-        )
+        .foregroundStyle(Look.talyo ? Theme.text : .white)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+            if Look.talyo {                                     // glass, without the colourful gradient
+                shape.fill(Theme.surface).shadow(color: Theme.lift, radius: 5, y: 2)
+            } else {
+                shape.fill(LinearGradient(colors: [Theme.accent, Color(red: 0.49, green: 0.23, blue: 0.93), Color(red: 0.16, green: 0.06, blue: 0.35)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+        }
+        .litEdge(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .padding(.horizontal, 20)
     }
 
     private func circleButton(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
         Button { tap(); action() } label: {
-            Image(systemName: icon).font(.body.weight(.semibold)).frame(width: 40, height: 40).background(.black.opacity(0.22), in: Circle())
+            Image(systemName: icon).font(.body.weight(.semibold)).frame(width: 40, height: 40).background(Look.talyo ? Theme.text.opacity(0.1) : .black.opacity(0.22), in: Circle())
         }
         .accessibilityLabel(label)
     }
@@ -176,7 +181,7 @@ struct MixView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(14)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .surface(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -393,7 +398,7 @@ struct StationBuilder: View {
                         } label: {
                             HStack(spacing: 12) {
                                 RemoteSquare(url: sizedURL(ArtistImages.shared.photo(c), 400), px: 150).frame(width: 44, height: 44).clipShape(Circle())
-                                Text(c.title).foregroundStyle(Color.primary)
+                                Text(c.title).foregroundStyle(Theme.text)
                                 Spacer()
                                 Image(systemName: on ? "checkmark.circle.fill" : "plus.circle").foregroundStyle(on ? Theme.accent : Theme.muted).font(.title3)
                             }
@@ -458,7 +463,7 @@ struct FlowChips: View {
             ForEach(items, id: \.self) { s in
                 Button { tap(); pick(s) } label: {
                     Text(s).font(.footnote.weight(.semibold)).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 9)
-                        .background(Theme.surface, in: Capsule())
+                        .surface(in: Capsule())
                 }
                 .buttonStyle(.plain)
             }

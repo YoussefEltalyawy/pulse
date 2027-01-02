@@ -110,7 +110,7 @@ struct SearchListView: View {
             TextEditor(text: $text)
                 .scrollContentBackground(.hidden)
                 .padding(10)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .surface(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .frame(minHeight: 200)
             Button { Task { await search() } } label: {
                 Text("Find songs").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 13)
@@ -141,7 +141,7 @@ struct SearchListView: View {
                 ForEach(rows.indices, id: \.self) { i in rowView(i) }
             } header: {
                 Text("\(list.count) song\(list.count == 1 ? "" : "s") found")
-                    .font(.title3.bold()).foregroundStyle(Color.primary).textCase(nil)
+                    .font(.title3.bold()).foregroundStyle(Theme.text).textCase(nil)
             } footer: {
                 Text("Tap 1/4 to see the next match for a line, or the ✕ to leave a song out.")
             }
@@ -154,7 +154,7 @@ struct SearchListView: View {
                     }
                     Button { tap(); list.forEach { player.addToQueue($0) }; dismiss() } label: {
                         Label("Add to queue", systemImage: "text.append").frame(maxWidth: .infinity).padding(.vertical, 11)
-                            .background(Theme.surface, in: Capsule())
+                            .surface(in: Capsule())
                     }
                 }
                 .buttonStyle(.plain)
@@ -205,7 +205,7 @@ struct SearchListView: View {
                 if r.hits.count > 1 {
                     Button { rows[i].pick = (r.pick + 1) % r.hits.count } label: {
                         Text("\(r.pick + 1)/\(r.hits.count)").font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(Theme.surface, in: Capsule())
+                            .surface(in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
