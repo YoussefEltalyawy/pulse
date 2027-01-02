@@ -96,7 +96,7 @@ final class SearchModel {
                     if tries > retries.count, !failed { busy = false; failed = true }      // said, but not given up
                     continue
                 }
-                store(found, for: q)
+                if !found.partial { store(found, for: q) }
                 if Task.isCancelled { return }         // typing went on; the answer is kept for later
                 show(found, for: q)
                 return

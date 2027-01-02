@@ -372,7 +372,7 @@ final class EngineHost: NSObject, WKNavigationDelegate {
     func find(_ q: String, early: @escaping @MainActor (SearchResults) -> Void = { _ in }) async throws -> SearchResults {
         let videos = videosOn, loc = Self.loc()
         do {
-            return SearchResults(try await Race.run(after: 5, {
+            return SearchResults(try await Race.run(after: 12, {
                 try await Catalogue.shared.find(q, videos: videos, loc: loc) { raw in await early(SearchResults(raw)) }
             }, else: { try await self.get("/api/find?q=\(Self.encValue(q))&videos=\(videos ? 1 : 0)") }))
         } catch { Trouble.note("search", error); throw error }

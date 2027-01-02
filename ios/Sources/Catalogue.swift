@@ -28,6 +28,11 @@ final class Catalogue: @unchecked Sendable {
     private let lock = NSLock()
     private var visitor = newVisitor()
     private var asked = 0
+    private var refusedAt = Date.distantPast
+
+    /// YouTube sometimes refuses every search for a while (it takes 5 to 10 seconds to say so) and still answers everything
+    /// else at once. Asking again and again makes that worse, so search is then asked less and `standIn` does the work.
+    private var resting: Bool { lock.withLock { Date().timeIntervalSince(refusedAt) < 30 } }
 
     /// hedges: when to ask again, seconds after the start, while there is no answer yet. A refusal is answered at once by the next try.
     init(hedges: [Double] = [0, 1.5, 3.5, 6, 9], exchange: Exchange? = nil) {
@@ -67,7 +72,9 @@ final class Catalogue: @unchecked Sendable {
 
     /// Asks YouTube, and again through another address, connection and visitor when it refuses or is slow. The first good answer counts.
     func ask<T: Sendable>(_ endpoint: String, _ fields: [String: any Sendable], loc: String, read: @escaping @Sendable (J) throws -> T) async throws -> T {
-        try await withThrowingTaskGroup(of: Event<T>.self) { group in
+        let limited = endpoint == "search"
+        let hedges = limited && resting ? Array(self.hedges.prefix(1)) : self.hedges
+        return try await withThrowingTaskGroup(of: Event<T>.self) { group in
             var next = 0, open = 0
             func start() {
                 let n = next
@@ -92,6 +99,8 @@ final class Catalogue: @unchecked Sendable {
                     open -= 1
                     last = why
                     if case CatalogueError.notFound = why { group.cancelAll(); throw why }
+                    // a refused search is asked once more at most
+                    if limited, case CatalogueError.refused = why, next >= 2 { if open == 0 { group.cancelAll(); throw last } else { next = hedges.count; continue } }
                     if next < hedges.count { start() } else if open == 0 { group.cancelAll(); throw last }
                 }
             }
@@ -123,6 +132,7 @@ final class Catalogue: @unchecked Sendable {
         #endif
         guard status == 200 else {
             drop(who)
+            if endpoint == "search", status == 403 || status == 429 { lock.withLock { refusedAt = Date() } }
             if status == 404 || status == 400 { throw CatalogueError.notFound }
             throw CatalogueError.refused(status)
         }
@@ -233,27 +243,137 @@ final class Catalogue: @unchecked Sendable {
         }
     }
 
+    /// The artists, songs and albums YouTube Music shows under the search field while typing.
+    private func hints(_ q: String, loc: String) async throws -> (rows: [Row], texts: [String]) {
+        try await ask("music/get_search_suggestions", ["input": q], loc: loc) { d in
+            let rows = d.all("musicResponsiveListItemRenderer").compactMap { x -> Row? in
+                let cols = x["flexColumns"].list.map { $0["musicResponsiveListItemFlexColumnRenderer"]["text"].words }
+                guard x.browseId.hasPrefix("UC"), cols.count > 1, !cols[0].isEmpty, cols[1].contains("monthly") || cols[1].contains("subscriber") else { return Self.row(x) }
+                return Row(type: "artist", coll: Coll(kind: "artist", id: x.browseId, title: cols[0], subtitle: "", thumbnail: x["thumbnail"]["musicThumbnailRenderer"]["thumbnail"].picture))
+            }
+            return (rows, d.all("searchSuggestionRenderer").map { $0["suggestion"].words }.filter { !$0.isEmpty })
+        }
+    }
+
     /// The first page of songs (or music videos) for a text, in YouTube's order.
     func songs(_ q: String, videos: Bool = false, loc: String = "") async throws -> [RawTrack] {
-        var seen = Set<String>()
-        return try await search(q, videos ? Params.videos : Params.songs, loc: loc).rows.compactMap { $0.track }.filter { seen.insert($0.videoId).inserted }
+        try await Race.run(after: resting ? 0 : 2.5, {
+            var seen = Set<String>()
+            return try await self.search(q, videos ? Params.videos : Params.songs, loc: loc).rows.compactMap { $0.track }.filter { seen.insert($0.videoId).inserted }
+        }, else: {
+            let list = try await self.hints(q, loc: loc).rows.compactMap { $0.track }.filter { ($0.video == true) == videos }
+            if list.isEmpty { throw CatalogueError.unreadable }
+            return list
+        })
     }
 
     func artists(_ name: String, loc: String = "") async throws -> [Coll] {
-        Self.unique(try await search(name, Params.artists, loc: loc).rows.filter { $0.type == "artist" }.compactMap { $0.coll }, 15)
+        try await Race.run(after: resting ? 0 : 2.5, {
+            Self.unique(try await self.search(name, Params.artists, loc: loc).rows.filter { $0.type == "artist" }.compactMap { $0.coll }, 15)
+        }, else: {
+            let list = Self.unique(try await self.hints(name, loc: loc).rows.filter { $0.type == "artist" }.compactMap { $0.coll }, 15)
+            if list.isEmpty { throw CatalogueError.unreadable }
+            return list
+        })
+    }
+
+    /// Search results without YouTube's search: what it suggests for the text, with the songs and albums of the artist it is about.
+    func standIn(_ q: String, videos: Bool, loc: String = "", early: @escaping @Sendable (RawFind) async -> Void = { _ in }) async throws -> RawFind {
+        let first = try await hints(q, loc: loc)
+        var rows = first.rows
+        func made(_ songs: [Row], _ albums: [Coll]) -> RawFind {
+            let top = rows.first.flatMap { $0.coll != nil && Ranking.covers(q, $0.coll!.title) ? $0 : nil }
+            var r = Self.arrange(q, top, rows, songs, [], videos: videos, after: nil)
+            r.albums = Self.unique(r.albums + albums, 12)
+            r.partial = true
+            return r
+        }
+        let now = made([], [])
+        // only when it is clearly what was typed: what is shown first stays on top
+        if now.top != nil || now.songs.first.map({ Ranking.covers(q, ([$0.title ?? ""] + ($0.artists ?? [])).joined(separator: " ")) }) == true { await early(now) }
+        let named = rows.first { $0.type == "artist" && Ranking.covers(q, $0.coll!.title) }?.coll?.id
+        let who = named ?? rows.first { $0.track != nil }?.artistIds.first ?? rows.first { $0.type == "artist" }?.coll?.id
+        async let page: ([Row], [Coll]) = {
+            guard let who, let a = try? await self.artistFirst(who, loc: loc) else { return ([], []) }
+            var list = (a.page.tracks ?? []).map { Row(type: "track", track: $0, artistIds: $0.artistIds ?? []) }
+            if let m = a.moreSongs, let all = try? await self.browse(m.id, m.params, loc: loc, read: { Self.rows($0) }), !all.isEmpty { list = all }
+            return (Array(list.prefix(named == nil ? 15 : 30)), named == nil ? [] : a.page.albums ?? [])
+        }()
+        async let others: [Row] = withTaskGroup(of: [Row].self) { g in
+            for t in first.texts.filter({ Ranking.fold($0) != Ranking.fold(q) }).prefix(4) { g.addTask { (try? await self.hints(t, loc: loc).rows) ?? [] } }
+            var all: [Row] = []
+            for await r in g { all += r }
+            return all
+        }
+        let (songs, albums) = await page
+        rows += await others
+        try Task.checkCancellation()
+        var full = made(songs, albums)
+        let bare = full.songs.filter { $0.duration == nil }.prefix(24).map { $0.videoId }
+        if !bare.isEmpty, let d = try? await details(Array(bare), loc: loc) { full.songs = full.songs.map { d[$0.videoId].map($0.filled) ?? $0 } }
+        if full.songs.isEmpty, full.artists.isEmpty, full.albums.isEmpty { throw CatalogueError.unreadable }
+        return full
+    }
+
+    /// What the search page shows so far. What is on screen stays where it is; later results go below it.
+    private actor Stage {
+        private var stood: RawFind?
+        private(set) var answered = false
+        func real(_ r: RawFind) -> RawFind { answered = true; return stood.map { r.below($0) } ?? r }
+        func standIn(_ r: RawFind) -> RawFind? {
+            if answered { return nil }
+            let now = stood.map { r.below($0) } ?? r
+            stood = now
+            return now
+        }
+    }
+    private enum Way: Sendable { case main(RawFind), stood(RawFind), mainFailed(Error), standFailed, enough }
+
+    /// Everything for the search page. Search is asked first; when it is slow or refuses, `standIn` answers, so there are always results.
+    func find(_ q: String, videos: Bool, loc: String = "", early: @escaping @Sendable (RawFind) async -> Void = { _ in }) async throws -> RawFind {
+        let stage = Stage()
+        return try await withThrowingTaskGroup(of: Way.self) { group in
+            group.addTask {
+                do { return .main(try await self.searched(q, videos: videos, loc: loc) { r in await early(await stage.real(r)) }) } catch { return .mainFailed(error) }
+            }
+            group.addTask {
+                if !self.resting { try? await Task.sleep(nanoseconds: 600_000_000) }
+                if await stage.answered || Task.isCancelled { return .standFailed }
+                do { return .stood(try await self.standIn(q, videos: videos, loc: loc) { r in if let now = await stage.standIn(r) { await early(now) } }) } catch { return .standFailed }
+            }
+            var have: RawFind?, why: Error?, standOver = false
+            while let w = try await group.next() {
+                try Task.checkCancellation()
+                switch w {
+                case .main(let r): group.cancelAll(); return await stage.real(r)
+                case .stood(let r):
+                    standOver = true
+                    if let now = await stage.standIn(r) {
+                        have = now
+                        if why == nil { await early(now); group.addTask { try? await Task.sleep(nanoseconds: 8_000_000_000); return .enough } }
+                    }
+                case .standFailed: standOver = true
+                case .mainFailed(let e): why = e
+                case .enough: if let have { group.cancelAll(); return have }
+                }
+                if let why, standOver { group.cancelAll(); if let have { return have }; throw why }
+            }
+            throw why ?? CatalogueError.unreadable
+        }
     }
 
     private static func unique(_ c: [Coll], _ n: Int) -> [Coll] { var seen = Set<String>(); return Array(c.filter { seen.insert($0.id).inserted }.prefix(n)) }
 
     private enum Part: Sendable { case mixed(Row?, [Row]), songs([Row]), videos([Row]), failed(Error), enough }
 
-    /// Everything for the search page. `early` gets the songs and top result as soon as they are known; the result has the
+    /// The search page from YouTube's own search. `early` gets the songs and top result as soon as they are known; the result has the
     /// same songs in the same places, with the slower details added.
-    func find(_ q: String, videos: Bool, loc: String = "", early: @escaping @Sendable (RawFind) async -> Void = { _ in }) async throws -> RawFind {
+    private func searched(_ q: String, videos: Bool, loc: String, early: @escaping @Sendable (RawFind) async -> Void) async throws -> RawFind {
         try await withThrowingTaskGroup(of: Part.self) { group in
             func add(_ f: @escaping @Sendable () async throws -> Part) { group.addTask { do { return try await f() } catch { return .failed(error) } } }
             add { let r = try await self.search(q, loc: loc); return .mixed(r.top, r.rows) }
             add { .songs(try await self.search(q, Params.songs, loc: loc).rows) }
+            let videos = videos && !self.resting
             if videos { add { .videos(try await self.search(q, Params.videos, loc: loc).rows) } }
             var left = videos ? 3 : 2, top: Row?, mixed: [Row]?, songs: [Row]?, clips: [Row]?, why: Error = CatalogueError.unreadable, out: RawFind?, waiting = false
             while left > 0, let p = try await group.next() {
@@ -409,12 +529,12 @@ final class Catalogue: @unchecked Sendable {
                 }
             }
             // releases credited to this artist that YouTube leaves off the page
-            group.addTask {
+            if !resting { group.addTask {
                 guard let r = try? await self.search(name, Params.albums, loc: loc).rows else { return .none }
                 return .extra(r.filter { $0.coll?.kind == "album" && $0.artistIds.contains(id) }.map { r in
                     Release(type: r.type, c: Coll(kind: "album", id: r.coll!.id, title: r.coll!.title, subtitle: [r.type == "album" ? "" : r.type == "ep" ? "EP" : "Single", r.year].filter { !$0.isEmpty }.joined(separator: " · "), thumbnail: r.coll!.thumbnail, explicit: r.coll!.explicit))
                 }, bySong: false)
-            }
+            } }
             if let m = first.moreSongs {                       // the full list of top songs names the album of each
                 group.addTask {
                     guard let r = try? await self.browse(m.id, m.params, loc: loc, read: { Self.rows($0) }) else { return .none }
@@ -516,6 +636,21 @@ final class Catalogue: @unchecked Sendable {
     }
 }
 
+extension RawFind {
+    /// These results with the ones already on screen kept in their places above them.
+    func below(_ shown: RawFind) -> RawFind {
+        func join(_ a: [Coll], _ b: [Coll]) -> [Coll] { var ids = Set<String>(); return (a + b).filter { ids.insert($0.id).inserted } }
+        let mine = Dictionary(songs.map { ($0.videoId, $0) }, uniquingKeysWith: { a, _ in a }), old = Set(shown.songs.map { $0.videoId })
+        let names = shown.songs.map(Ranking.Name.init)
+        return RawFind(top: shown.top ?? (shown.songs.isEmpty ? top : nil),
+                       songs: shown.songs.map { s in mine[s.videoId].map(s.filled) ?? s } + songs.filter { s in
+                           let n = Ranking.Name(s)
+                           return !old.contains(s.videoId) && !names.contains { $0.same(n) }
+                       },
+                       artists: join(shown.artists, artists), albums: join(shown.albums, albums), playlists: join(shown.playlists, playlists), partial: partial)
+    }
+}
+
 extension RawTrack {
     /// The same song with what `o` knows and it doesn't.
     func filled(_ o: RawTrack) -> RawTrack {
@@ -577,6 +712,8 @@ enum Ranking {
         }
         return row[b.count] <= slack ? 0.8 : 0
     }
+    /// Every word typed is in the name.
+    static func covers(_ q: String, _ name: String) -> Bool { let w = words(name), t = words(q); return !t.isEmpty && (arabic(q) != arabic(name) || t.allSatisfy { best($0, w) > 0 }) }
     static func best(_ q: String, _ list: [String]) -> Double { list.reduce(0) { max($0, fit(q, $1)) } }
     private static func arabic(_ s: String) -> Bool { s.unicodeScalars.contains { (0x600...0x6ff).contains($0.value) } }
     private static let variants = ["remix", "cover", "karaoke", "slowed", "sped", "speed", "reverb", "instrumental", "parody", "8d", "nightcore", "tribute", "lofi", "lo fi", "mashup", "reaction", "reacts", "live", "acoustic", "clean", "edit", "edits", "ringtone", "lyric", "lyrics", "piano", "originally performed", "in the style of", "made famous"]

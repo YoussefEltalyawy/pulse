@@ -56,6 +56,31 @@ struct CatalogueTests {
         #expect(all.albums?.map(\.title) == ["One", "Two"])
     }
 
+    /// YouTube sometimes refuses every search for a while, but never what it suggests while typing.
+    @Test func searchStillAnswersWhenYouTubeRefusesIt() async throws {
+        func row(_ cols: [String], _ more: String) -> String {
+            "{\"musicResponsiveListItemRenderer\":{\"flexColumns\":[\(cols.map { "{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[\($0)]}}}" }.joined(separator: ","))],\(more)}}"
+        }
+        let artist = row([run("Beyoncé"), run("60M monthly audience")], "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"UC1\"}}")
+        let song = row([run("Halo"), run("Song") + "," + run(" • ") + "," + run("Beyoncé", "UC1")], "\"playlistItemData\":{\"videoId\":\"abcdefghijk\"}")
+        let answer = Data("{\"contents\":[\(artist),\(song)]}".utf8), searches = Counter()
+        let c = asking { req, _ in
+            let path = req.url?.path ?? ""
+            if path.hasSuffix("/v1/search") { _ = searches.up(); return (Data(), 403) }
+            return path.hasSuffix("suggestions") ? (answer, 200) : (Data("{}".utf8), 200)
+        }
+        let r = try await c.find("beyonce", videos: true)
+        #expect(r.top?.title == "Beyoncé" && r.songs.map(\.title) == ["Halo"] && r.partial == true)
+        #expect(try await c.artists("beyonce").first?.id == "UC1")
+        #expect(searches.up() < 12, "a refused search must not be asked over and over")
+    }
+
+    @Test func laterResultsGoBelowTheOnesOnScreen() {
+        func song(_ id: String) -> RawTrack { RawTrack(videoId: id, title: "Song " + id, artists: ["A"], artistIds: nil, album: nil, albumId: nil, video: nil, explicit: nil, duration: nil, thumbnail: nil) }
+        func found(_ ids: [String]) -> RawFind { RawFind(top: nil, songs: ids.map(song), artists: [], albums: [], playlists: []) }
+        #expect(found(["c", "b", "a"]).below(found(["a", "b"])).songs.map(\.videoId) == ["a", "b", "c"])
+    }
+
     @Test func aSavedPageIsThereAfterARestart() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let before = Saved("p", in: base)

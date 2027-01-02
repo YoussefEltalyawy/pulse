@@ -114,9 +114,10 @@ jobs:
       # The real app against the real YouTube Music. It depends on YouTube answering a data centre, so it never fails the run.
       - name: Live check with screenshots
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 14
         run: |
           xcrun simctl bootstatus "$UDID" -b
+          for _ in $(seq 1 24); do [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -lt 12 ] && break; sleep 10; done; uptime     # a simulator that just started keeps the Mac busy for minutes
           APP=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -name Pulse.app | head -1)
           xcrun simctl install "$UDID" "$APP"
           mkdir -p shots
@@ -191,7 +192,11 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k in sorted(d, reverse=True) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')))")
           mkdir -p "$RUNNER_TEMP/shots"
           ok=0
-          TEST_RUNNER_SHOTS="$RUNNER_TEMP/shots" xcodebuild test -project Pulse.xcodeproj -scheme PulseTouch \
+          xcodebuild build-for-testing -project Pulse.xcodeproj -scheme PulseTouch -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/touch.log" 2>&1 || { grep error: "$RUNNER_TEMP/touch.log"; exit 1; }
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          for _ in $(seq 1 24); do [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -lt 12 ] && break; sleep 10; done; uptime     # a simulator that just started keeps the Mac busy for minutes
+          TEST_RUNNER_SHOTS="$RUNNER_TEMP/shots" xcodebuild test-without-building -project Pulse.xcodeproj -scheme PulseTouch \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/touch.log" 2>&1 || ok=1
           grep -E "error:|Test Case|Executed|TEST" "$RUNNER_TEMP/touch.log" | tail -40

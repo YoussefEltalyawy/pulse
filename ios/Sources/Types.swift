@@ -41,8 +41,9 @@ struct RawFind: Decodable, Sendable {
     let top: Coll?
     var songs: [RawTrack]
     var artists: [Coll]
-    let albums: [Coll]
-    let playlists: [Coll]
+    var albums: [Coll]
+    var playlists: [Coll]
+    var partial: Bool? = nil             // put together without YouTube's search, so worth asking again another time
 }
 
 /// Search results ready to show. Explicit versions stand in for clean ones when Settings asks for them.
@@ -52,6 +53,7 @@ struct SearchResults {
     var artists: [Coll] = []
     var albums: [Coll] = []
     var playlists: [Coll] = []
+    var partial = false                  // YouTube's search didn't answer; good enough to show, not to keep
     var isEmpty: Bool { top == nil && songs.isEmpty && artists.isEmpty && albums.isEmpty && playlists.isEmpty }
 
     init(_ r: RawFind) {
@@ -60,6 +62,7 @@ struct SearchResults {
         artists = r.artists
         albums = ExplicitPreference.albums(r.albums)
         playlists = r.playlists
+        partial = r.partial == true
     }
 }
 
