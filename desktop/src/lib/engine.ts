@@ -161,11 +161,13 @@ export interface SearchResults {
   artists: Coll[];
   albums: Coll[];
   playlists: Coll[];
+  /** Found without YouTube's own search, which was refusing: fine to show, not to keep. */
+  partial?: boolean;
 }
 
 /** Everything for one search in a single call, best match first. */
 export async function findAll(query: string): Promise<SearchResults> {
-  const res = await engineApi<{ top?: RawColl | null; songs?: RawTrack[]; artists?: RawColl[]; albums?: RawColl[]; playlists?: RawColl[] }>(
+  const res = await engineApi<{ partial?: boolean; top?: RawColl | null; songs?: RawTrack[]; artists?: RawColl[]; albums?: RawColl[]; playlists?: RawColl[] }>(
     `/api/find?q=${encodeURIComponent(query.trim())}`
   );
   return {
@@ -174,6 +176,7 @@ export async function findAll(query: string): Promise<SearchResults> {
     artists: toColls(res?.artists, "artist"),
     albums: toColls(res?.albums, "album"),
     playlists: toColls(res?.playlists, "playlist"),
+    partial: res?.partial,
   };
 }
 

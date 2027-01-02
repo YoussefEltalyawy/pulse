@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 
 /** Glass that the pointer's light passes over: its edge brightens where the pointer is. */
-const GLASS = ".rim, .card, .quick-tile, .tt-row, .stat-tile, .top-result, .np-card, .browse-tile";
+const GLASS = ".rim, .top-result, .mix-feature";
 /** Covers that lean slightly towards the pointer. */
 const LEAN = ".hero-cover, .np-cover, .ty-now-art";
 

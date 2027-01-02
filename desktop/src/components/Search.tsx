@@ -158,7 +158,7 @@ function useResults(q: string) {
     const timer = window.setTimeout(() => {
       findAll(q).then(
         (r) => {
-          results.set(key, r);
+          if (!r.partial) results.set(key, r);
           if (results.size > 100) results.delete(results.keys().next().value!);
           if (!alive) return;
           setGot({ key, r });
@@ -166,7 +166,7 @@ function useResults(q: string) {
         },
         () => alive && setFailed(true)
       );
-    }, 220);
+    }, 300);
     return () => {
       alive = false;
       window.clearTimeout(timer);
@@ -224,7 +224,7 @@ function Results({ q }: { q: string }) {
           <EmptyState
             icon={<SearchIcon size={40} />}
             title="The search didn't go through"
-            body="Check your internet connection and try again."
+            body={navigator.onLine ? "YouTube isn't answering this search right now. Try again in a moment." : "Check your internet connection and try again."}
             action={
               <button className="btn-white" onClick={retry}>
                 Try again

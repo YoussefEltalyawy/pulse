@@ -6,7 +6,7 @@
 //   await engine.handle("/api/search?q=yellow&filter=songs");   // → same JSON the server returns
 //   await engine.resolveStream("9qnqYL0eNNI", "high");          // → { url, expires, mime, bitrate }
 import { COUNTRIES } from "./countries.js";
-import { guarded } from "./guard.js";
+import { guarded, restful } from "./guard.js";
 
 const T = (x) => (typeof x === "string" ? x : x?.text ?? "");
 const last = (a) => (Array.isArray(a) && a.length ? a[a.length - 1]?.url ?? null : null);
@@ -28,8 +28,9 @@ function collect(node, key, out = []) {
  */
 export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = null, store = null, now = () => Date.now() }) {
   // Each kind of work is its own visitor to YouTube, so a lot of it can never get the search you are waiting for refused.
-  const LANES = { main: {}, search: { hedge: 2000 }, photos: { parallel: 6 }, swap: { parallel: 3, hedge: 6000 } };
-  const lanes = Object.fromEntries(Object.entries(LANES).map(([k, o]) => [k, guarded(doFetch, o)]));
+  const LANES = { main: {}, search: { hedge: 2000 }, photos: { parallel: 6, background: true }, swap: { parallel: 3, hedge: 6000, background: true } };
+  const rest = restful();
+  const lanes = Object.fromEntries(Object.entries(LANES).map(([k, o]) => [k, guarded(doFetch, { ...o, rest })]));
   // auth: { get(): credentials | null, set(credentials | null) }. Optional Google sign-in (the TV "device code" flow),
   // used for the account's own pages and as an extra way to get audio when YouTube asks anonymous clients to sign in.
   const authStore = auth || { get: () => null, set: () => {} };
@@ -159,6 +160,7 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
   };
 
   /* ---------- the search page: one call, everything on it, best match first ---------- */
+  const STAND_IN_AFTER = 600;                                 // ms without an answer
   const PARAMS = { songs: "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D", videos: "EgWKAQIQAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D", albums: "EgWKAQIYAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D" };
   const rawSearch = async (yt, query, params) => (await yt.actions.execute("/search", { query, ...(params ? { params: decodeURIComponent(params) } : {}), client: "YTMUSIC", parse: false })).data;
   const rawExplicit = (badges) => (badges || []).some((b) => b.musicInlineBadgeRenderer?.icon?.iconType === "MUSIC_EXPLICIT_BADGE");
@@ -282,14 +284,87 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
     }
   }
 
+  const rowsOf = (d) => collect(d, "musicResponsiveListItemRenderer").map(rawRow).filter(Boolean);
+
+  /** What YouTube Music shows under its search field while typing: artists, songs and albums, and texts to search for. */
+  async function hints(yt, input) {
+    const d = (await yt.actions.execute("/music/get_search_suggestions", { input, client: "YTMUSIC", parse: false })).data;
+    const rows = collect(d, "musicResponsiveListItemRenderer").map((x) => {
+      const bid = x.navigationEndpoint?.browseEndpoint?.browseId || "";
+      const [title, info] = (x.flexColumns || []).map((c) => rawText(c.musicResponsiveListItemFlexColumnRenderer?.text));
+      if (bid.startsWith("UC") && title && /monthly|subscriber/i.test(info || "")) return { type: "artist", artistIds: [], coll: coll("artist", bid, title, "", last(x.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails)) };
+      return rawRow(x);
+    }).filter(Boolean);
+    return { rows, texts: collect(d, "searchSuggestionRenderer").map((x) => rawText(x.suggestion)).filter(Boolean) };
+  }
+  /** Every word typed is in the name. */
+  const covers = (q, name) => { const w = words(name), t = words(q); return t.length > 0 && (arabic(q) !== arabic(name) || t.every((x) => best(x, w) > 0)); };
+
+  /** Search results without YouTube's search: what it suggests for the text, with the songs and albums of the artist it is about. */
+  async function standIn(yt, q, videos) {
+    const first = await hints(yt, q), rows = first.rows;
+    const isArtist = (r) => r.type === "artist";
+    const named = rows.find((r) => isArtist(r) && covers(q, r.coll.title))?.coll.id;
+    const who = named ?? rows.find((r) => r.track)?.artistIds[0] ?? rows.find(isArtist)?.coll.id;
+    const top = rows[0]?.coll && covers(q, rows[0].coll.title) ? rows[0] : null;
+    const theirs = async () => {
+      const page = await rawBrowse(yt, { browseId: who });
+      const name = rawText(Object.values(page.header || {})[0]?.title), shelf = collect(page, "musicShelfRenderer")[0];
+      const more = shelf?.bottomEndpoint?.browseEndpoint;
+      let songs = rowsOf(shelf);
+      if (more?.browseId) { const all = await rawBrowse(yt, { browseId: more.browseId, params: more.params }).then(rowsOf).catch(() => []); if (all.length) songs = all; }
+      songs = songs.filter((r) => r.track).slice(0, named ? 30 : 15);
+      for (const r of songs) if (!r.track.artists.length && name) { r.track.artists = [name]; r.track.artistIds = r.artistIds = [who]; }
+      const albums = !named ? [] : collect(page, "musicCarouselShelfRenderer").filter((s) => /^albums/i.test(rawText(s.header?.musicCarouselShelfBasicHeaderRenderer?.title)))
+        .flatMap((s) => collect(s, "musicTwoRowItemRenderer")).filter((x) => String(x.navigationEndpoint?.browseEndpoint?.browseId).startsWith("MPREb"))
+        .map((x) => coll("album", x.navigationEndpoint.browseEndpoint.browseId, rawText(x.title), rawText(x.subtitle).split(" • ").filter((p) => !/^album$/i.test(p)).join(" · "), last(x.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails), rawExplicit(x.subtitleBadges)));
+      return { songs, albums };
+    };
+    const soon = (job, none) => Promise.race([job.catch(() => none), new Promise((go) => setTimeout(() => go(none), 2000))]);
+    const [page, others] = await Promise.all([
+      who ? soon(theirs(), null) : null,
+      Promise.all(first.texts.filter((t) => fold(t) !== fold(q)).slice(0, 4).map((t) => soon(hints(yt, t).then((h) => h.rows), []))),
+    ]);
+    const out = await arrange(yt, q, { top, mixed: rows.concat(...others), songs: page?.songs ?? [], clips: [], videos });
+    out.albums = dedupe(out.albums.concat(page?.albums ?? []), "id").slice(0, 12);
+    if (!out.songs.length && !out.artists.length && !out.albums.length) throw new Error("nothing suggested");
+    out.partial = true;
+    return Object.defineProperty(out, PARTIAL, { value: true });
+  }
+
+  /**
+   * Everything for the search page. YouTube's search is asked first; when it is slow or refuses, `standIn` answers, so there
+   * are always results. When both are on their way the real answer is given a moment longer, as it knows more.
+   */
   H.find = async ({ q, videos = true, loc }) => cached(`find:${fold(q)}:${videos}:${loc}`, 10 * 60e3, async () => {
-    const yt = await getYT(loc, "search");
-    const rowsOf = (d) => collect(d, "musicResponsiveListItemRenderer").map(rawRow).filter(Boolean);
-    const jobs = await Promise.allSettled([rawSearch(yt, q), rawSearch(yt, q, PARAMS.songs), videos ? rawSearch(yt, q, PARAMS.videos) : null]);
+    const yt = await getYT(loc, "search"), pause = (ms) => new Promise((go) => setTimeout(go, ms));
+    let over = false;
+    const real = searched(yt, q, videos, loc);
+    real.then(() => { over = true; }, () => {});
+    const stood = (async () => {
+      if (!rest.resting) await Promise.race([pause(STAND_IN_AFTER), real.catch(() => {})]);
+      if (over) return null;
+      const r = await standIn(yt, q, videos);
+      await Promise.race([pause(rest.resting ? 0 : 1200), real.catch(() => {})]);
+      return r;
+    })();
+    return Promise.race([real, stood.then((r) => r ?? real)]).catch(() => real.catch((why) => stood.then((r) => { if (r) return r; throw why; }, () => { throw why; })));
+  });
+
+  async function searched(yt, q, videos, loc) {
+    const jobs = await Promise.allSettled([rawSearch(yt, q), rawSearch(yt, q, PARAMS.songs), videos && !rest.resting ? rawSearch(yt, q, PARAMS.videos) : null]);
     if (jobs.every((j) => j.status === "rejected" || !j.value)) throw jobs[1].reason || jobs[0].reason;
     const [mixedData, songData, videoData] = jobs.map((j) => (j.status === "fulfilled" ? j.value : null));
     const top = mixedData ? topCard(mixedData) : null;
     const mixed = mixedData ? rowsOf(mixedData) : [];
+    const out = await arrange(yt, q, { top, mixed, songs: songData ? rowsOf(songData) : [], clips: videoData ? rowsOf(videoData) : [], videos });
+    if (!out.artists.length) out.artists = (await H.artistsSearch({ q, loc, lane: "search" }).catch(() => [])).slice(0, 10);
+    if (jobs.some((j) => j.status === "rejected")) Object.defineProperty(out, PARTIAL, { value: true });
+    return out;
+  }
+
+  /** The rows that were found, as one page: songs in order, and the artists, albums and playlists among them. */
+  async function arrange(yt, q, { top, mixed, songs: songRows, clips, videos }) {
     if (top?.coll?.kind === "artist") for (const r of mixed) if (r.track && !r.track.artists.length) { r.track.artists = [top.coll.title]; r.artistIds.push(top.coll.id); }
 
     const rows = new Map();
@@ -299,29 +374,26 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
       had.pos = Math.min(had.pos, pos); had.plays = Math.max(had.plays, r.plays);
       for (const k of ["duration", "album", "albumId", "explicit"]) had.track[k] ??= r.track[k];
     });
-    if (songData) add(rowsOf(songData));
+    add(songRows);
     if (top?.track) add([top]);
     add(mixed);
-    if (videoData) add(rowsOf(videoData).slice(0, 10));
+    add(clips.slice(0, 10));
 
     let list = [...rows.values()].filter((r) => r.track.artists.length);
     if (!videos) list = list.filter((r) => !r.track.video || r.track.videoId === top?.track?.videoId);
     const ranked = rankTracks(q, list, top);
     // a music video is left out when its song is in the list as well
     const songs = ranked.filter((r) => !r.track.video || !ranked.some((o) => !o.track.video && sameSong(o.track, r.track))).slice(0, 40);
-    await fillIn(yt, songs).catch(() => {});
+    await Promise.race([fillIn(yt, songs).catch(() => {}), new Promise((go) => setTimeout(go, 2000))]);
 
     const kind = (k) => dedupe([top, ...mixed].filter((r) => r?.coll?.kind === k).map((r) => r.coll), "id");
     const close = (c) => words(q).some((w) => best(w, words(c.title)));
     let artists = kind("artist");
-    if (!artists.length) artists = await H.artistsSearch({ q, loc, lane: "search" }).catch(() => []);
     // the artist behind the best song belongs here too, ahead of strangers who share a word of the name
     const weight = (c) => (c.id === top?.coll?.id ? 3 : songs[0]?.artistIds.includes(c.id) ? 2 : close(c) ? 1 : 0);
     artists = artists.map((c, i) => ({ c, i })).sort((a, b) => weight(b.c) - weight(a.c) || a.i - b.i).map((x) => x.c);
-    const out = { top: top?.coll ?? null, songs: songs.map((r) => r.track), artists: artists.slice(0, 10), albums: kind("album").slice(0, 12), playlists: kind("playlist").slice(0, 10) };
-    if (jobs.some((j) => j.status === "rejected")) Object.defineProperty(out, PARTIAL, { value: true });
-    return out;
-  });
+    return { top: top?.coll ?? null, songs: songs.map((r) => r.track), artists: artists.slice(0, 10), albums: kind("album").slice(0, 12), playlists: kind("playlist").slice(0, 10) };
+  }
 
   /** A genre / mood / style by name: its songs and playlists, found with two searches (for the Mix tab). */
   H.genre = async ({ q, loc }) => cached(`genre:${q.toLowerCase()}:${loc}`, 20 * 60e3, async () => {
@@ -602,9 +674,15 @@ export function createEngine({ Innertube, fetch: doFetch, probe = null, auth = n
 
   H.artistsSearch = async ({ q, loc, lane = "photos" }) => cached(`artists:${fold(q)}:${loc}`, 6 * 3600e3, async () => {
     const yt = await getYT(loc, lane);
-    const res = await yt.music.search(q, { type: "artist" });
-    return flatSearch(res).filter((it) => it.item_type === "artist" && it.id).slice(0, 15)
-      .map((it) => coll("artist", it.id, T(it.name), "", last(it.thumbnails)));
+    try {
+      const res = await yt.music.search(q, { type: "artist" });
+      return flatSearch(res).filter((it) => it.item_type === "artist" && it.id).slice(0, 15)
+        .map((it) => coll("artist", it.id, T(it.name), "", last(it.thumbnails)));
+    } catch (why) {
+      const list = dedupe((await hints(yt, q).catch(() => ({ rows: [] }))).rows.filter((r) => r.type === "artist").map((r) => r.coll), "id");
+      if (!list.length) throw why;
+      return Object.defineProperty(list, PARTIAL, { value: true });
+    }
   });
 
   /** Songs from the user's picked artists and languages, interleaved. */

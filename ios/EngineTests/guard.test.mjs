@@ -1,7 +1,7 @@
 // The layer that keeps YouTube answering: refused requests are asked again as a new visitor, and background work can't hold up a search.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { guarded, limiter, newVisitor } from "../Engine/js/engine/guard.js";
+import { guarded, limiter, newVisitor, restful } from "../Engine/js/engine/guard.js";
 
 const URL_ = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false";
 const ask = (f) => f(new Request(URL_, { method: "POST", headers: { "x-goog-visitor-id": "old" }, body: JSON.stringify({ query: "tommy", context: { client: { visitorData: "old" } } }) }));
@@ -60,4 +60,29 @@ test("a made-up visitor id has the shape YouTube uses", () => {
   let n = 0;
   for (let i = 18; i >= 14; i--) n = n * 128 + (b[i] & 127);
   assert.equal(n, 1798848010);
+});
+
+test("after a refusal searches are asked once each, and background ones not at all", async () => {
+  let n = 0, t = 0;
+  const rest = restful(() => t), f = guarded(async () => { n++; return answer(403); }, { rest }), bg = guarded(async () => { n++; return answer(200); }, { rest, background: true });
+  await ask(f); assert.equal(n, 3);
+  await ask(f); assert.equal(n, 4);
+  await assert.rejects(ask(bg)); assert.equal(n, 4);
+  t = 31e3;
+  assert.equal((await ask(bg)).status, 200);
+});
+
+test("nobody searches for long: a new visitor after 25", async () => {
+  const seen = new Set();
+  const f = guarded(async (url, o) => { seen.add(o.headers["x-goog-visitor-id"]); return answer(200); });
+  for (let i = 0; i < 30; i++) await ask(f);
+  assert.equal(seen.size, 2);
+});
+
+test("searches that hang don't hold up anything else", async () => {
+  const f = guarded(async (url) => { if (/search\?/.test(url)) await wait(300); return answer(200); }, { parallel: 2 });
+  const slow = [1, 2, 3].map(() => ask(f)), t = Date.now();
+  await f("https://www.youtube.com/youtubei/v1/browse", { method: "POST", body: "{}" });
+  assert.ok(Date.now() - t < 150);
+  await Promise.all(slow);
 });

@@ -120,3 +120,30 @@ test("an artist known only by name opens the right page, and never a stranger's"
   assert.equal(asked, "UCwegz");
   await assert.rejects(e.handle("/api/artist/name%3AUmm%20Kulthum"), /No artist/);
 });
+
+const person = (id, name) => ({ musicResponsiveListItemRenderer: { navigationEndpoint: { browseEndpoint: { browseId: id } }, flexColumns: [col(name), col("12M monthly audience")] } });
+const standing = (path, body) => {
+  if (path === "/music/get_search_suggestions") return [{ searchSuggestionRenderer: { suggestion: { runs: [{ text: "loom songs" }] } } }, person("UCLoom", "Loom"), song("s1", "Loom", "Loom", "")];
+  if (path === "/browse") return { header: { h: { title: { runs: [{ text: "Loom" }] } } }, c: [{ musicShelfRenderer: { contents: [song("s2", "Another One", "Loom", "4M")] } },
+    { musicCarouselShelfRenderer: { header: { musicCarouselShelfBasicHeaderRenderer: { title: { runs: [{ text: "Albums" }] } } }, contents: [release("MPREb_1", "First", "Album • 2020")] } }] };
+  return {};
+};
+
+test("search has results while YouTube refuses every search, at once or after a long wait", async () => {
+  for (const wait of [0, 4000]) {
+    const e = engine(async (path, body) => { if (path === "/search") { await new Promise((r) => setTimeout(r, wait)); throw new Error("403"); } return standing(path, body); });
+    const t = Date.now(), r = await e.handle("/api/find?q=loom");
+    assert.ok(Date.now() - t < 2500);
+    assert.equal(r.top.id, "UCLoom");
+    assert.deepEqual(r.songs.map((x) => x.videoId).sort(), ["s1", "s2"]);
+    assert.deepEqual(r.albums.map((x) => x.id), ["MPREb_1"]);
+  }
+});
+
+test("YouTube's own search is used when it answers, and the other way isn't asked", async () => {
+  let other = 0;
+  const e = engine((path, body) => { if (path === "/music/get_search_suggestions") other++; return path === "/search" ? [song("real", "Loom", "Someone", "1M")] : {}; }, { music: { search: async () => ({ contents: [] }) } });
+  assert.equal((await e.handle("/api/find?q=loom")).songs[0].videoId, "real");
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal(other, 0);
+});
