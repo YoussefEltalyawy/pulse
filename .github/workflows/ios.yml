@@ -106,7 +106,13 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k in sorted(d, reverse=True) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')))")
           echo "Simulator: $UDID"
           echo "UDID=$UDID" >> "$GITHUB_ENV"
-          xcodebuild test -project Pulse.xcodeproj -scheme Pulse \
+          xcodebuild build-for-testing -project Pulse.xcodeproj -scheme Pulse \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" \
+            SWIFT_OPTIMIZATION_LEVEL=-O CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/test.log" 2>&1 || { grep -E "error:" "$RUNNER_TEMP/test.log" | head -60; tail -40 "$RUNNER_TEMP/test.log"; exit 1; }
+          # a simulator that just started keeps the Mac so busy that no sound can play, which failed the streaming tests
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          for _ in $(seq 1 72); do [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -lt 10 ] && break; sleep 10; done; uptime
+          xcodebuild test-without-building -project Pulse.xcodeproj -scheme Pulse \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" \
             SWIFT_OPTIMIZATION_LEVEL=-O CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/test.log" 2>&1 || { grep -E "error:|✘|failed|crashed" "$RUNNER_TEMP/test.log" | head -60; tail -40 "$RUNNER_TEMP/test.log"; exit 1; }
           grep -E "✔|✘|PULSE|TEST" "$RUNNER_TEMP/test.log" | tail -100
@@ -195,7 +201,7 @@ jobs:
           xcodebuild build-for-testing -project Pulse.xcodeproj -scheme PulseTouch -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/touch.log" 2>&1 || { grep error: "$RUNNER_TEMP/touch.log"; exit 1; }
           xcrun simctl bootstatus "$UDID" -b > /dev/null
-          for _ in $(seq 1 24); do [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -lt 12 ] && break; sleep 10; done; uptime     # a simulator that just started keeps the Mac busy for minutes
+          for _ in $(seq 1 72); do [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -lt 10 ] && break; sleep 10; done; uptime     # a simulator that just started keeps the Mac busy for minutes
           TEST_RUNNER_SHOTS="$RUNNER_TEMP/shots" xcodebuild test-without-building -project Pulse.xcodeproj -scheme PulseTouch \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/touch.log" 2>&1 || ok=1
