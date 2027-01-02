@@ -58,8 +58,9 @@ struct CatalogueTests {
 
     @Test func aSavedPageIsThereAfterARestart() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        Saved("p", in: base).write(["a": 1], for: "k")
-        try await Task.sleep(nanoseconds: 300_000_000)
+        let before = Saved("p", in: base)
+        before.write(["a": 1], for: "k")
+        before.settle()
         #expect(Saved("p", in: base).read("k", as: [String: Int].self)?.value == ["a": 1])
         #expect(Saved("p", in: base).read("other", as: [String: Int].self) == nil)
     }

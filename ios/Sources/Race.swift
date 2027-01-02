@@ -91,6 +91,8 @@ final class Saved: @unchecked Sendable {
         let f = file(key)
         queue.async { try? d.write(to: f, options: .atomic) }
     }
+    /// Waits until everything is on the disk.
+    func settle() { queue.sync {} }
     private func keep(_ d: Data, _ key: String, _ at: Date) {
         lock.withLock {
             memory[key] = (d, at)
